@@ -1,7 +1,7 @@
 # LoanOwner Gamified Debt Tracker — Build Progress
 
 STATUS: IN_PROGRESS
-LAST_UPDATED: 2026-12-14T14:53:00Z
+LAST_UPDATED: 2026-12-14T15:08:00Z
 STITCH_PROJECT: projects/10755134269993566124
 REPOSITORY: https://github.com/Makcieh/LoanOwner.git
 
@@ -33,12 +33,12 @@ REPOSITORY: https://github.com/Makcieh/LoanOwner.git
 - [x] Commit and push Phase 2 to `origin`
 
 ### Phase 3: Flutter App Scaffold & Design System (`app/`)
-- [ ] Create Flutter project in `app/` (mobile + web) and extract all 15 Stitch pixel-art images into `app/assets/images/`
-- [ ] Configure `pubspec.yaml` (`go_router`, `http`, `google_fonts`, `intl`, `shared_preferences`) and run `flutter pub get`
-- [ ] Implement Orchard Amber Design System (`lightTheme` & `darkTheme`, Fredoka / Varela Round / JetBrains Mono typography, spacing & radius tokens)
-- [ ] Implement Domain models, HTTP API client (`CloudflareApiService`), Local demo store (`DemoWorldStore`), and `LoanOwnerRepository` + `LoanOwnerAppController`
-- [ ] Implement shared tactile components (`AppShell` responsive bottom nav + web rail, `FloatingLandIsland` animated pixel-art plot + caretakers, `OwnerAvatarStack`, `StageBadge`, `MetricCard`)
-- [ ] Commit and push Phase 3 to `origin`
+- [x] Create Flutter project in `app/` (mobile + web) and extract all 15 Stitch pixel-art images into `app/assets/images/`
+- [x] Configure `pubspec.yaml` (`go_router`, `http`, `google_fonts`, `intl`, `shared_preferences`) and run `flutter pub get`
+- [x] Implement Orchard Amber Design System (`lightTheme` & `darkTheme`, Fredoka / Varela Round / JetBrains Mono typography, spacing & radius tokens)
+- [x] Implement Domain models, HTTP API client (`CloudflareApiService`), Local demo store (`DemoWorldStore`), and `LoanOwnerRepository` + `LoanOwnerAppController`
+- [x] Implement shared tactile components (`AppShell` responsive bottom nav + web rail, `FloatingLandIsland` animated pixel-art plot + caretakers, `OwnerAvatarStack`, `StageBadge`, `MetricCard`)
+- [x] Commit and push Phase 3 to `origin`
 
 ### Phase 4: All 12 Flutter Views (Responsive Mobile + Web)
 - [ ] 1. Sign In (Mobile + Web two-column showcase)

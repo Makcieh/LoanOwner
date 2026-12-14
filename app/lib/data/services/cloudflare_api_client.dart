@@ -1,0 +1,318 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import '../../domain/models/models.dart';
+
+class ApiException implements Exception {
+  const ApiException(this.message, {this.statusCode});
+
+  final String message;
+  final int? statusCode;
+
+  @override
+  String toString() => 'ApiException($statusCode): $message';
+}
+
+class CloudflareApiClient {
+  CloudflareApiClient({
+    required this.baseUrl,
+    http.Client? httpClient,
+  }) : _client = httpClient ?? http.Client();
+
+  final String baseUrl;
+  final http.Client _client;
+  String? _token;
+
+  bool get isConfigured => baseUrl.trim().isNotEmpty;
+  String? get token => _token;
+
+  set token(String? value) => _token = value;
+
+  Uri _uri(String path, [Map<String, String>? query]) {
+    final cleanBase = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
+    final uri = Uri.parse('$cleanBase$path');
+    return query == null ? uri : uri.replace(queryParameters: query);
+  }
+
+  Map<String, String> _headers({bool withJson = false}) {
+    final headers = <String, String>{
+      'Accept': 'application/json',
+    };
+    if (withJson) {
+      headers['Content-Type'] = 'application/json; charset=UTF-8';
+    }
+    if (_token != null && _token!.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $_token';
+    }
+    return headers;
+  }
+
+  Map<String, dynamic> _decodeResponse(http.Response response) {
+    final decoded = response.body.isEmpty
+        ? <String, dynamic>{}
+        : jsonDecode(response.body) as Map<String, dynamic>;
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return decoded;
+    }
+    final errMsg = decoded['error'] as String? ?? 'Request failed (${response.statusCode})';
+    throw ApiException(errMsg, statusCode: response.statusCode);
+  }
+
+  Future<(String, UserProfile)> signIn({required String email, required String password}) async {
+    final res = await _client.post(
+      _uri('/api/auth/signin'),
+      headers: _headers(withJson: true),
+      body: jsonEncode({'email': email, 'password': password}),
+    );
+    final data = _decodeResponse(res);
+    final token = data['token'] as String;
+    _token = token;
+    return (token, UserProfile.fromJson(data['user'] as Map<String, dynamic>));
+  }
+
+  Future<(String, UserProfile)> signUp({
+    required String fullName,
+    required String email,
+    required String password,
+  }) async {
+    final res = await _client.post(
+      _uri('/api/auth/signup'),
+      headers: _headers(withJson: true),
+      body: jsonEncode({'fullName': fullName, 'email': email, 'password': password}),
+    );
+    final data = _decodeResponse(res);
+    final token = data['token'] as String;
+    _token = token;
+    return (token, UserProfile.fromJson(data['user'] as Map<String, dynamic>));
+  }
+
+  Future<(String, UserProfile)> signInDemo() async {
+    final res = await _client.post(_uri('/api/auth/demo'), headers: _headers());
+    final data = _decodeResponse(res);
+    final token = data['token'] as String;
+    _token = token;
+    return (token, UserProfile.fromJson(data['user'] as Map<String, dynamic>));
+  }
+
+  Future<UserProfile> fetchMe() async {
+    final res = await _client.get(_uri('/api/auth/me'), headers: _headers());
+    final data = _decodeResponse(res);
+    return UserProfile.fromJson(data['user'] as Map<String, dynamic>);
+  }
+
+  Future<(PortfolioSummary, List<LandPlot>)> fetchLands() async {
+    final res = await _client.get(_uri('/api/lands'), headers: _headers());
+    final data = _decodeResponse(res);
+    final summary = PortfolioSummary.fromJson(data['summary'] as Map<String, dynamic>);
+    final lands = (data['lands'] as List<dynamic>)
+        .whereType<Map<String, dynamic>>()
+        .map(LandPlot.fromJson)
+        .toList();
+    return (summary, lands);
+  }
+
+  Future<LandPlot> createLand({
+    required String name,
+    required String purpose,
+    required String category,
+    required String structureType,
+    required int totalAmount,
+    required String dueDate,
+    required List<LandProduct> products,
+    required List<Map<String, dynamic>> owners,
+  }) async {
+    final res = await _client.post(
+      _uri('/api/lands'),
+      headers: _headers(withJson: true),
+      body: jsonEncode({
+        'name': name,
+        'purpose': purpose,
+        'category': category,
+        'structureType': structureType,
+        'totalAmount': totalAmount,
+        'dueDate': dueDate,
+        'products': products.map((p) => p.toJson()).toList(),
+        'owners': owners,
+      }),
+    );
+    final data = _decodeResponse(res);
+    return LandPlot.fromJson(data['land'] as Map<String, dynamic>);
+  }
+
+  Future<List<PaymentRecord>> fetchPayments({String? landId}) async {
+    final res = await _client.get(
+      _uri('/api/payments', landId == null ? null : {'landId': landId}),
+      headers: _headers(),
+    );
+    final data = _decodeResponse(res);
+    return (data['payments'] as List<dynamic>)
+        .whereType<Map<String, dynamic>>()
+        .map(PaymentRecord.fromJson)
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> logPayment({
+    required String landId,
+    String? caretakerId,
+    required int amount,
+    required String method,
+    required String referenceNote,
+  }) async {
+    final res = await _client.post(
+      _uri('/api/payments'),
+      headers: _headers(withJson: true),
+      body: jsonEncode({
+        'landId': landId,
+        if (caretakerId != null) 'caretakerId': caretakerId,
+        'amount': amount,
+        'method': method,
+        'referenceNote': referenceNote,
+      }),
+    );
+    return _decodeResponse(res);
+  }
+
+  Future<(CaretakersSummary, List<Caretaker>)> fetchOwners() async {
+    final res = await _client.get(_uri('/api/owners'), headers: _headers());
+    final data = _decodeResponse(res);
+    return (
+      CaretakersSummary.fromJson(data['summary'] as Map<String, dynamic>),
+      (data['caretakers'] as List<dynamic>)
+          .whereType<Map<String, dynamic>>()
+          .map(Caretaker.fromJson)
+          .toList(),
+    );
+  }
+
+  Future<Caretaker> inviteOwner({
+    required String name,
+    String roleTitle = 'Co-owner',
+  }) async {
+    final res = await _client.post(
+      _uri('/api/owners'),
+      headers: _headers(withJson: true),
+      body: jsonEncode({'name': name, 'roleTitle': roleTitle}),
+    );
+    final data = _decodeResponse(res);
+    return Caretaker.fromJson(data['caretaker'] as Map<String, dynamic>);
+  }
+
+  Future<void> assignOwnerToLand({
+    required String landId,
+    required String caretakerId,
+    required int shareAmount,
+  }) async {
+    final res = await _client.post(
+      _uri('/api/lands/$landId/owners'),
+      headers: _headers(withJson: true),
+      body: jsonEncode({
+        'caretakerId': caretakerId,
+        'shareAmount': shareAmount,
+      }),
+    );
+    _decodeResponse(res);
+  }
+
+  Future<List<QuestItem>> fetchQuests() async {
+    final res = await _client.get(_uri('/api/quests'), headers: _headers());
+    final data = _decodeResponse(res);
+    return (data['quests'] as List<dynamic>)
+        .whereType<Map<String, dynamic>>()
+        .map(QuestItem.fromJson)
+        .toList();
+  }
+
+  Future<void> claimQuest(String questId) async {
+    final res = await _client.post(_uri('/api/quests/$questId/claim'), headers: _headers());
+    _decodeResponse(res);
+  }
+
+  Future<(List<UpgradeItem>, List<UpgradeItem>)> fetchUpgrades() async {
+    final res = await _client.get(_uri('/api/upgrades'), headers: _headers());
+    final data = _decodeResponse(res);
+    final caretakers = (data['caretakers'] as List<dynamic>)
+        .whereType<Map<String, dynamic>>()
+        .map(UpgradeItem.fromJson)
+        .toList();
+    final landmarks = (data['landmarks'] as List<dynamic>)
+        .whereType<Map<String, dynamic>>()
+        .map(UpgradeItem.fromJson)
+        .toList();
+    return (caretakers, landmarks);
+  }
+
+  Future<void> unlockUpgrade(String upgradeId) async {
+    final res = await _client.post(_uri('/api/upgrades/$upgradeId/unlock'), headers: _headers());
+    _decodeResponse(res);
+  }
+
+  Future<void> equipUpgrade(String upgradeId) async {
+    final res = await _client.post(_uri('/api/upgrades/$upgradeId/equip'), headers: _headers());
+    _decodeResponse(res);
+  }
+
+  Future<(List<CalendarEvent>, List<UpcomingDueItem>, int)> fetchCalendar({
+    int year = 2026,
+    int month = 12,
+  }) async {
+    final res = await _client.get(
+      _uri('/api/calendar', {'year': '$year', 'month': '$month'}),
+      headers: _headers(),
+    );
+    final data = _decodeResponse(res);
+    final events = (data['events'] as List<dynamic>)
+        .whereType<Map<String, dynamic>>()
+        .map(CalendarEvent.fromJson)
+        .toList();
+    final upcoming = (data['upcomingDueDates'] as List<dynamic>)
+        .whereType<Map<String, dynamic>>()
+        .map(UpcomingDueItem.fromJson)
+        .toList();
+    final dueTotal = (data['dueTotalInMonth'] as num?)?.toInt() ?? 0;
+    return (events, upcoming, dueTotal);
+  }
+
+  Future<MonthlyInsights> fetchInsights() async {
+    final res = await _client.get(_uri('/api/insights'), headers: _headers());
+    final data = _decodeResponse(res);
+    return MonthlyInsights.fromJson(data);
+  }
+
+  Future<(List<AppNotification>, NotificationPreferences)> fetchNotifications() async {
+    final res = await _client.get(_uri('/api/notifications'), headers: _headers());
+    final data = _decodeResponse(res);
+    final list = (data['notifications'] as List<dynamic>)
+        .whereType<Map<String, dynamic>>()
+        .map(AppNotification.fromJson)
+        .toList();
+    final prefs = NotificationPreferences.fromJson(
+      data['preferences'] as Map<String, dynamic>? ?? const {},
+    );
+    return (list, prefs);
+  }
+
+  Future<void> markAllNotificationsRead() async {
+    final res = await _client.post(_uri('/api/notifications/read-all'), headers: _headers());
+    _decodeResponse(res);
+  }
+
+  Future<void> markNotificationRead(String id) async {
+    final res = await _client.patch(_uri('/api/notifications/$id/read'), headers: _headers());
+    _decodeResponse(res);
+  }
+
+  Future<NotificationPreferences> updateNotificationPreferences(NotificationPreferences prefs) async {
+    final res = await _client.patch(
+      _uri('/api/notifications/preferences'),
+      headers: _headers(withJson: true),
+      body: jsonEncode({
+        'notifyDue3Days': prefs.notifyDue3Days,
+        'notifyCoOwnerNudge': prefs.notifyCoOwnerNudge,
+        'notifyWeeklyStreak': prefs.notifyWeeklyStreak,
+        'systemNotificationsEnabled': prefs.systemNotificationsEnabled,
+      }),
+    );
+    final data = _decodeResponse(res);
+    return NotificationPreferences.fromJson(data['preferences'] as Map<String, dynamic>);
+  }
+}

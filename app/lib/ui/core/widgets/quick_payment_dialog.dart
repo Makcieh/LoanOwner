@@ -1,0 +1,235 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import '../../../data/repositories/loanowner_controller.dart';
+import '../../../domain/models/models.dart';
+import '../theme/loanowner_theme.dart';
+import '../utils/formatters.dart';
+import 'tactile_components.dart';
+
+Future<void> showQuickPaymentDialog(BuildContext context, LandPlot land) async {
+  await showDialog<void>(
+    context: context,
+    builder: (_) => _QuickPaymentDialog(land: land),
+  );
+}
+
+class _QuickPaymentDialog extends StatefulWidget {
+  const _QuickPaymentDialog({required this.land});
+
+  final LandPlot land;
+
+  @override
+  State<_QuickPaymentDialog> createState() => _QuickPaymentDialogState();
+}
+
+class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
+  late final TextEditingController _amountController;
+  bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final defaultAmt = widget.land.monthlyDue > 0
+        ? widget.land.monthlyDue.clamp(100, widget.land.remainingAmount.clamp(100, 1000000))
+        : widget.land.remainingAmount.clamp(100, 2400);
+    _amountController = TextEditingController(text: '$defaultAmt');
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    super.dispose();
+  }
+
+  int get _enteredAmount => int.tryParse(_amountController.text.replaceAll(',', '').trim()) ?? 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final controller = LoanOwnerScope.of(context);
+    final projectedPaid = (widget.land.paidAmount + _enteredAmount).clamp(0, widget.land.totalAmount);
+    final projectedStage = StageSnapshot.compute(projectedPaid, widget.land.totalAmount);
+
+    return Dialog(
+      backgroundColor: cs.surfaceContainerLowest,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(LoanOwnerRadius.xl),
+        side: BorderSide(color: cs.outlineVariant),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Add Payment', style: tt.headlineSmall),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${widget.land.name} · ${formatPeso(widget.land.paidAmount)} / ${formatPeso(widget.land.totalAmount)} (${widget.land.progressPercent}%)',
+                          style: LoanOwnerTheme.monoSm(context, color: cs.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text('Payment Amount', style: tt.titleSmall),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _amountController,
+                keyboardType: TextInputType.number,
+                style: LoanOwnerTheme.monoMd(context),
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  prefixText: '₱ ',
+                  hintText: '2400',
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final preset in [1000, 2500, 5000])
+                    OrchardFilterChip(
+                      label: formatPeso(preset),
+                      selected: _enteredAmount == preset,
+                      onTap: () => setState(() => _amountController.text = '$preset'),
+                    ),
+                  OrchardFilterChip(
+                    label: 'Pay Full Remaining',
+                    selected: _enteredAmount == widget.land.remainingAmount &&
+                        widget.land.remainingAmount > 0,
+                    onTap: () => setState(
+                      () => _amountController.text = '${widget.land.remainingAmount}',
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
+                  border: Border.all(color: cs.outlineVariant),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('Stages of the Land', style: tt.titleSmall),
+                        Text(
+                          'Stage ${widget.land.stage} → Stage ${projectedStage.stage}',
+                          style: tt.labelMedium?.copyWith(color: cs.primary),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    for (final row in const [
+                      (1, 'Stage 1 · Poor', '0%'),
+                      (2, 'Stage 2 · Developing', '1% – 49%'),
+                      (3, 'Stage 3 · Growing', '50% – 99%'),
+                      (4, 'Stage 4 · Done', '100%'),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              row.$2,
+                              style: tt.bodySmall?.copyWith(
+                                fontWeight: projectedStage.stage == row.$1
+                                    ? FontWeight.w700
+                                    : FontWeight.w400,
+                                color: projectedStage.stage == row.$1
+                                    ? cs.primary
+                                    : cs.onSurfaceVariant,
+                              ),
+                            ),
+                            Text(
+                              row.$3,
+                              style: LoanOwnerTheme.monoSm(
+                                context,
+                                color: projectedStage.stage == row.$1
+                                    ? cs.primary
+                                    : cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    context.go('/pay?landId=${widget.land.id}');
+                  },
+                  icon: const Icon(Icons.receipt_long, size: 16),
+                  label: const Text('Open full Log Payment form'),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  OutlinedButton(
+                    onPressed: _submitting ? null : () => Navigator.of(context).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton(
+                    onPressed: _submitting || _enteredAmount <= 0
+                        ? null
+                        : () async {
+                            setState(() => _submitting = true);
+                            final (_, xp, upgraded) = await controller.logPayment(
+                              landId: widget.land.id,
+                              amount: _enteredAmount,
+                              method: 'GCash',
+                            );
+                            if (!context.mounted) return;
+                            Navigator.of(context).pop();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  upgraded
+                                      ? 'Payment logged! +$xp XP & ${widget.land.name} evolved to Stage ${projectedStage.stage}!'
+                                      : 'Payment logged! Earned +$xp XP.',
+                                ),
+                              ),
+                            );
+                          },
+                    child: const Text('Confirm Payment'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
