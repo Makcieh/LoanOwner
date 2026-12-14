@@ -1,7 +1,7 @@
 # LoanOwner Gamified Debt Tracker — Build Progress
 
 STATUS: IN_PROGRESS
-LAST_UPDATED: 2026-12-14T14:46:00Z
+LAST_UPDATED: 2026-12-14T14:53:00Z
 STITCH_PROJECT: projects/10755134269993566124
 REPOSITORY: https://github.com/Makcieh/LoanOwner.git
 
@@ -17,20 +17,20 @@ REPOSITORY: https://github.com/Makcieh/LoanOwner.git
 - [x] Initialize monorepo `.gitignore`, `README.md`, `PROGRESS.md`, and push initial commit to `origin`
 
 ### Phase 2: Cloudflare Workers + D1 Backend (`backend/`)
-- [ ] Scaffold `backend/` (`package.json`, `tsconfig.json`, `wrangler.jsonc`, `vitest.config.ts`) and run `npm install` + `wrangler types`
-- [ ] Author D1 SQLite schema migration (`migrations/0001_init.sql`) and seed data (`seed.sql` + per-user starter seeder)
-- [ ] Implement Web Crypto auth (PBKDF2 password hashing + HMAC-SHA256 JWT + `timingSafeEqual`) and auth routes (`/api/auth/*`)
-- [ ] Implement gamification engine and CRUD API routes:
-  - [ ] Lands (`/api/lands`, `/api/lands/:id`, `/api/lands/:id/owners`)
-  - [ ] Payments (`/api/payments` — updates balances, stages, owner shares, XP, streak, quests, notifications)
-  - [ ] Land Owners / Caretakers (`/api/owners`)
-  - [ ] Payoff Quests (`/api/quests`, `/api/quests/:id/claim`)
-  - [ ] Payoff Calendar (`/api/calendar`, `/api/calendar/preferences`)
-  - [ ] World Upgrades (`/api/upgrades`, `/api/upgrades/:id/unlock`, `/api/upgrades/:id/equip`)
-  - [ ] Monthly Insights (`/api/insights`)
-  - [ ] Notifications (`/api/notifications`, `/api/notifications/read-all`, `/api/notifications/:id/read`, `/api/notifications/preferences`)
-- [ ] Write and pass full Workers runtime tests (`npm test`) and TypeScript type-check (`npm run typecheck`)
-- [ ] Commit and push Phase 2 to `origin`
+- [x] Scaffold `backend/` (`package.json`, `tsconfig.json`, `wrangler.jsonc`, `vitest.config.ts`) and run `npm install` + `wrangler types`
+- [x] Author D1 SQLite schema migration (`migrations/0001_init.sql`) and seed data (`seed.sql` + per-user starter seeder)
+- [x] Implement Web Crypto auth (PBKDF2 password hashing + HMAC-SHA256 JWT + `timingSafeEqual`) and auth routes (`/api/auth/*`)
+- [x] Implement gamification engine and CRUD API routes:
+  - [x] Lands (`/api/lands`, `/api/lands/:id`, `/api/lands/:id/owners`)
+  - [x] Payments (`/api/payments` — updates balances, stages, owner shares, XP, streak, quests, notifications)
+  - [x] Land Owners / Caretakers (`/api/owners`)
+  - [x] Payoff Quests (`/api/quests`, `/api/quests/:id/claim`)
+  - [x] Payoff Calendar (`/api/calendar`, `/api/calendar/preferences`)
+  - [x] World Upgrades (`/api/upgrades`, `/api/upgrades/:id/unlock`, `/api/upgrades/:id/equip`)
+  - [x] Monthly Insights (`/api/insights`)
+  - [x] Notifications (`/api/notifications`, `/api/notifications/read-all`, `/api/notifications/:id/read`, `/api/notifications/preferences`)
+- [x] Write and pass full Workers runtime tests (`npm test`) and TypeScript type-check (`npm run typecheck`)
+- [x] Commit and push Phase 2 to `origin`
 
 ### Phase 3: Flutter App Scaffold & Design System (`app/`)
 - [ ] Create Flutter project in `app/` (mobile + web) and extract all 15 Stitch pixel-art images into `app/assets/images/`

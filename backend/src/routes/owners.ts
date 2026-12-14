@@ -1,0 +1,161 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { deriveInitials } from '../auth';
+import { requireAuth } from '../middleware/require_auth';
+import type { AppEnv } from '../types';
+
+const inviteOwnerSchema = z.object({
+  name: z.string().trim().min(2, 'Name must be at least 2 characters').max(80),
+  roleTitle: z.string().trim().min(2).max(40).default('Co-owner'),
+  avatarKey: z.enum(['farmer', 'gardener', 'builder', 'harvester']).default('gardener'),
+  colorTone: z.enum(['primary', 'secondary', 'tertiary']).default('secondary'),
+});
+
+export const ownerRoutes = new Hono<AppEnv>();
+ownerRoutes.use('*', requireAuth);
+
+ownerRoutes.get('/', async (c) => {
+  const userId = c.get('userId');
+
+  const [caretakersRes, sharesRes, landsRes] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT id, name, initials, role_title, avatar_key, color_tone, is_self, created_at
+       FROM caretakers WHERE user_id = ? ORDER BY is_self DESC, created_at ASC`
+    )
+      .bind(userId)
+      .all<{
+        id: string;
+        name: string;
+        initials: string;
+        role_title: string;
+        avatar_key: string;
+        color_tone: string;
+        is_self: number;
+        created_at: string;
+      }>(),
+    c.env.DB.prepare(
+      `SELECT lo.caretaker_id, lo.land_id, lo.share_amount, lo.paid_amount, l.name AS land_name, l.category
+       FROM land_owners lo
+       JOIN lands l ON l.id = lo.land_id
+       WHERE l.user_id = ?`
+    )
+      .bind(userId)
+      .all<{
+        caretaker_id: string;
+        land_id: string;
+        share_amount: number;
+        paid_amount: number;
+        land_name: string;
+        category: string;
+      }>(),
+    c.env.DB.prepare(`SELECT id, category FROM lands WHERE user_id = ?`)
+      .bind(userId)
+      .all<{ id: string; category: string }>(),
+  ]);
+
+  const sharesByCaretaker = new Map<string, typeof sharesRes.results>();
+  for (const s of sharesRes.results) {
+    const arr = sharesByCaretaker.get(s.caretaker_id) ?? [];
+    arr.push(s);
+    sharesByCaretaker.set(s.caretaker_id, arr);
+  }
+
+  let yourSharePaid = 0;
+  let yourShareTotal = 0;
+  let coOwnersPaid = 0;
+  let coOwnersTotal = 0;
+
+  const caretakers = caretakersRes.results.map((ct) => {
+    const linked = sharesByCaretaker.get(ct.id) ?? [];
+    const totalShare = linked.reduce((sum, s) => sum + s.share_amount, 0);
+    const totalPaid = linked.reduce((sum, s) => sum + s.paid_amount, 0);
+    const progressPercent = totalShare > 0 ? Math.min(100, Math.round((totalPaid / totalShare) * 100)) : 0;
+
+    if (ct.is_self === 1) {
+      yourSharePaid += totalPaid;
+      yourShareTotal += totalShare;
+    } else {
+      coOwnersPaid += totalPaid;
+      coOwnersTotal += totalShare;
+    }
+
+    const primaryLand = linked[0] ?? null;
+    return {
+      id: ct.id,
+      name: ct.is_self === 1 ? 'You (Owner)' : ct.name,
+      rawName: ct.name,
+      initials: ct.initials,
+      roleTitle: ct.role_title,
+      avatarKey: ct.avatar_key,
+      colorTone: ct.color_tone,
+      isSelf: ct.is_self === 1,
+      landsCount: linked.length,
+      primaryLandId: primaryLand?.land_id ?? null,
+      primaryLandName: primaryLand?.land_name ?? null,
+      primaryLandCategory: primaryLand?.category ?? null,
+      totalShare,
+      totalPaid,
+      progressPercent,
+    };
+  });
+
+  const sharedLandsCount = landsRes.results.filter((l) => l.category === 'shared' || l.category === 'savings').length;
+  const soloLandsCount = Math.max(0, landsRes.results.length - sharedLandsCount);
+
+  return c.json({
+    summary: {
+      activeCaretakers: caretakers.length,
+      sharedLandsCount,
+      soloLandsCount,
+      yourSharePaid,
+      yourShareTotal,
+      coOwnersPaid,
+      coOwnersTotal,
+    },
+    caretakers,
+  });
+});
+
+ownerRoutes.post('/', async (c) => {
+  const userId = c.get('userId');
+  const body = await c.req.json().catch(() => null);
+  const parsed = inviteOwnerSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid caretaker payload', details: parsed.error.flatten() }, 400);
+  }
+
+  const { name, roleTitle, avatarKey, colorTone } = parsed.data;
+  const id = crypto.randomUUID();
+  const initials = deriveInitials(name);
+  const now = new Date().toISOString();
+
+  await c.env.DB.prepare(
+    `INSERT INTO caretakers (id, user_id, name, initials, role_title, avatar_key, color_tone, is_self, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
+  )
+    .bind(id, userId, name, initials, roleTitle, avatarKey, colorTone, now)
+    .run();
+
+  return c.json(
+    {
+      caretaker: {
+        id,
+        name,
+        rawName: name,
+        initials,
+        roleTitle,
+        avatarKey,
+        colorTone,
+        isSelf: false,
+        landsCount: 0,
+        primaryLandId: null,
+        primaryLandName: null,
+        primaryLandCategory: null,
+        totalShare: 0,
+        totalPaid: 0,
+        progressPercent: 0,
+      },
+    },
+    201
+  );
+});
