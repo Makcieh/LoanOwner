@@ -20,12 +20,9 @@ class CloudflareApiClient {
 
   final String baseUrl;
   final http.Client _client;
-  String? _token;
+  String? token;
 
   bool get isConfigured => baseUrl.trim().isNotEmpty;
-  String? get token => _token;
-
-  set token(String? value) => _token = value;
 
   Uri _uri(String path, [Map<String, String>? query]) {
     final cleanBase = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
@@ -40,8 +37,8 @@ class CloudflareApiClient {
     if (withJson) {
       headers['Content-Type'] = 'application/json; charset=UTF-8';
     }
-    if (_token != null && _token!.isNotEmpty) {
-      headers['Authorization'] = 'Bearer $_token';
+    if (token != null && token!.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $token';
     }
     return headers;
   }
@@ -65,9 +62,9 @@ class CloudflareApiClient {
       body: jsonEncode({'email': email, 'password': password}),
     );
     final data = _decodeResponse(res);
-    final token = data['token'] as String;
-    _token = token;
-    return (token, UserProfile.fromJson(data['user'] as Map<String, dynamic>));
+    final authToken = data['token'] as String;
+    token = authToken;
+    return (authToken, UserProfile.fromJson(data['user'] as Map<String, dynamic>));
   }
 
   Future<(String, UserProfile)> signUp({
@@ -81,17 +78,17 @@ class CloudflareApiClient {
       body: jsonEncode({'fullName': fullName, 'email': email, 'password': password}),
     );
     final data = _decodeResponse(res);
-    final token = data['token'] as String;
-    _token = token;
-    return (token, UserProfile.fromJson(data['user'] as Map<String, dynamic>));
+    final authToken = data['token'] as String;
+    token = authToken;
+    return (authToken, UserProfile.fromJson(data['user'] as Map<String, dynamic>));
   }
 
   Future<(String, UserProfile)> signInDemo() async {
     final res = await _client.post(_uri('/api/auth/demo'), headers: _headers());
     final data = _decodeResponse(res);
-    final token = data['token'] as String;
-    _token = token;
-    return (token, UserProfile.fromJson(data['user'] as Map<String, dynamic>));
+    final authToken = data['token'] as String;
+    token = authToken;
+    return (authToken, UserProfile.fromJson(data['user'] as Map<String, dynamic>));
   }
 
   Future<UserProfile> fetchMe() async {
@@ -163,7 +160,7 @@ class CloudflareApiClient {
       headers: _headers(withJson: true),
       body: jsonEncode({
         'landId': landId,
-        if (caretakerId != null) 'caretakerId': caretakerId,
+        'caretakerId': ?caretakerId,
         'amount': amount,
         'method': method,
         'referenceNote': referenceNote,

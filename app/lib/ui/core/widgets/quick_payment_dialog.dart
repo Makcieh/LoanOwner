@@ -131,8 +131,10 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      spacing: 8,
+                      runSpacing: 4,
                       children: [
                         Text('Stages of the Land', style: tt.titleSmall),
                         Text(

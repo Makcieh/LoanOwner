@@ -75,7 +75,7 @@ class _FloatingLandIslandState extends State<FloatingLandIsland>
                 height: widget.height,
                 fit: BoxFit.contain,
                 filterQuality: FilterQuality.medium,
-                errorBuilder: (_, __, ___) => _FallbackPlotArt(
+                errorBuilder: (_, _, _) => _FallbackPlotArt(
                   structureType: widget.structureType,
                   stage: widget.stage,
                 ),
@@ -91,7 +91,7 @@ class _FloatingLandIslandState extends State<FloatingLandIsland>
                       caretakerAssetPath(caretakers.first.avatarKey),
                       height: widget.height * 0.34,
                       fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
                     ),
                   ),
                 ),
@@ -106,7 +106,7 @@ class _FloatingLandIslandState extends State<FloatingLandIsland>
                       caretakerAssetPath(caretakers[1].avatarKey),
                       height: widget.height * 0.32,
                       fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
                     ),
                   ),
                 ),
