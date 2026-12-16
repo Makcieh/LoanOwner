@@ -167,25 +167,40 @@ paymentRoutes.post('/', async (c) => {
     );
   }
 
-  // Update active peso-based quests for this land
+  // Update active quests matching this land or global payment/completion quests
   const activeQuests = await c.env.DB.prepare(
-    `SELECT id, current_progress, target_progress, progress_unit FROM quests WHERE user_id = ? AND land_id = ? AND status = 'active'`
+    `SELECT id, land_id, current_progress, target_progress, progress_unit
+     FROM quests
+     WHERE user_id = ? AND status = 'active' AND (land_id = ? OR land_id IS NULL)`
   )
     .bind(userId, landId)
-    .all<{ id: string; current_progress: number; target_progress: number; progress_unit: string }>();
+    .all<{
+      id: string;
+      land_id: string | null;
+      current_progress: number;
+      target_progress: number;
+      progress_unit: string;
+    }>();
 
   for (const q of activeQuests.results) {
+    if (q.progress_unit === 'lands' || q.progress_unit === 'invites') continue;
+    if (q.progress_unit === 'completed' && nextStage.percent < 100) continue;
+
     const updatedProgress =
-      q.progress_unit === 'pesos' ? Math.min(q.target_progress, newPaidAmount) : Math.min(q.target_progress, q.current_progress + 1);
+      q.progress_unit === 'pesos'
+        ? Math.min(q.target_progress, newPaidAmount)
+        : Math.min(q.target_progress, q.current_progress + 1);
     const nextStatus = updatedProgress >= q.target_progress ? 'ready' : 'active';
-    const nextDueLabel = nextStatus === 'ready' ? 'Ready to claim' : `₱${Math.max(0, q.target_progress - updatedProgress).toLocaleString('en-US')} left`;
+    const nextDueLabel =
+      nextStatus === 'ready'
+        ? 'Ready to claim'
+        : q.progress_unit === 'pesos'
+          ? `₱${Math.max(0, q.target_progress - updatedProgress).toLocaleString('en-US')} left`
+          : `${updatedProgress} / ${q.target_progress} ${q.progress_unit}`;
     statements.push(
-      c.env.DB.prepare(`UPDATE quests SET current_progress = ?, status = ?, due_label = ? WHERE id = ?`).bind(
-        updatedProgress,
-        nextStatus,
-        nextDueLabel,
-        q.id
-      )
+      c.env.DB.prepare(
+        `UPDATE quests SET current_progress = ?, status = ?, due_label = ?, action_label = CASE WHEN ? = 'ready' THEN 'Claim XP' ELSE action_label END WHERE id = ?`
+      ).bind(updatedProgress, nextStatus, nextDueLabel, nextStatus, q.id)
     );
   }
 

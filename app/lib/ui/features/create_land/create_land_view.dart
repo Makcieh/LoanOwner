@@ -16,20 +16,17 @@ class CreateLandView extends StatefulWidget {
 }
 
 class _CreateLandViewState extends State<CreateLandView> {
-  final _nameController = TextEditingController(text: 'SLoan');
+  final _nameController = TextEditingController();
   final _customLoanController = TextEditingController();
-  final _purposeController = TextEditingController(text: 'Shopping / Items');
-  final _amountController = TextEditingController(text: '15000');
+  final _purposeController = TextEditingController();
+  final _amountController = TextEditingController();
   final _productNameController = TextEditingController();
   final _productAmountController = TextEditingController();
   final _inviteNameController = TextEditingController();
 
-  String _selectedPreset = 'SLoan';
+  String _selectedPreset = '';
   String _selectedStructure = 'farm';
-  final List<LandProduct> _products = [
-    const LandProduct(id: 'p1', name: 'Air Fryer', amount: 3500),
-    const LandProduct(id: 'p2', name: 'Phone & Case', amount: 11500),
-  ];
+  final List<LandProduct> _products = [];
 
   // caretakerId -> assigned peso share
   final Map<String, int> _ownerShares = {};
@@ -59,7 +56,7 @@ class _CreateLandViewState extends State<CreateLandView> {
   }
 
   int get _totalAmount =>
-      int.tryParse(_amountController.text.replaceAll(',', '').trim()) ?? 15000;
+      int.tryParse(_amountController.text.replaceAll(',', '').trim()) ?? 0;
 
   int get _assignedTotal => _ownerShares.values.fold<int>(0, (s, v) => s + v);
 
@@ -67,7 +64,7 @@ class _CreateLandViewState extends State<CreateLandView> {
     if (_selectedPreset == 'Custom / Other' && _customLoanController.text.trim().isNotEmpty) {
       return _customLoanController.text.trim();
     }
-    return _nameController.text.trim().isEmpty ? 'My Land' : _nameController.text.trim();
+    return _nameController.text.trim().isEmpty ? 'New Land' : _nameController.text.trim();
   }
 
   void _recalculateFromProducts() {
@@ -120,7 +117,18 @@ class _CreateLandViewState extends State<CreateLandView> {
   }
 
   Future<void> _submit(LoanOwnerController controller) async {
-    if (_totalAmount <= 0) return;
+    if (_nameController.text.trim().isEmpty && _customLoanController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a name for your land.')),
+      );
+      return;
+    }
+    if (_totalAmount <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a loan or savings target amount above ₱0.')),
+      );
+      return;
+    }
     setState(() => _submitting = true);
 
     final selectedOwners = <LandOwnerShare>[];
@@ -143,10 +151,14 @@ class _CreateLandViewState extends State<CreateLandView> {
       }
     }
 
+    final due = DateTime.now().add(const Duration(days: 30));
+    final dueIso =
+        '${due.year}-${due.month.toString().padLeft(2, '0')}-${due.day.toString().padLeft(2, '0')}';
+
     await controller.createLand(
       name: _effectiveLandName,
       purpose: _purposeController.text.trim().isEmpty
-          ? 'Shopping / Items'
+          ? 'General Goal'
           : _purposeController.text.trim(),
       category: _selectedStructure == 'orchard'
           ? 'savings'
@@ -155,7 +167,7 @@ class _CreateLandViewState extends State<CreateLandView> {
               : 'my_lands',
       structureType: _selectedStructure,
       totalAmount: _totalAmount,
-      dueDate: '2026-12-28',
+      dueDate: dueIso,
       products: List<LandProduct>.from(_products),
       owners: selectedOwners,
     );
@@ -174,7 +186,8 @@ class _CreateLandViewState extends State<CreateLandView> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isDesktop = constraints.maxWidth >= kDesktopBreakpoint;
+        final isDesktop = isDesktopShell(context);
+        final useSidePreview = constraints.maxWidth >= 780;
         return Column(
           children: [
             _CreateLandHeader(isDesktop: isDesktop),
@@ -187,7 +200,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1200),
-                    child: isDesktop
+                    child: useSidePreview
                         ? Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -548,7 +561,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                 keyboardType: TextInputType.number,
                 style: LoanOwnerTheme.monoMd(context),
                 onChanged: (_) => setState(() => _rebalanceFirstOwner(_totalAmount)),
-                decoration: const InputDecoration(prefixText: '₱ '),
+                decoration: const InputDecoration(prefixText: '₱ ', hintText: '15000'),
               ),
               const SizedBox(height: 10),
               Wrap(
@@ -576,8 +589,8 @@ class _CreateLandViewState extends State<CreateLandView> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('SLoan per product', style: tt.titleSmall),
-                      Text('Add items to auto-total your loan', style: tt.bodySmall),
+                      Text('Items breakdown (optional)', style: tt.titleSmall),
+                      Text('Add products to auto-total your loan', style: tt.bodySmall),
                     ],
                   ),
                   Text(

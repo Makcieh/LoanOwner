@@ -15,11 +15,12 @@ calendarRoutes.use('*', requireAuth);
 
 calendarRoutes.get('/', async (c) => {
   const userId = c.get('userId');
-  const year = Number(c.req.query('year') ?? '2026');
-  const month = Number(c.req.query('month') ?? '12');
+  const now = new Date();
+  const year = Number(c.req.query('year') ?? String(now.getUTCFullYear()));
+  const month = Number(c.req.query('month') ?? String(now.getUTCMonth() + 1));
 
-  const safeYear = Number.isInteger(year) && year >= 2020 && year <= 2100 ? year : 2026;
-  const safeMonth = Number.isInteger(month) && month >= 1 && month <= 12 ? month : 12;
+  const safeYear = Number.isInteger(year) && year >= 2020 && year <= 2100 ? year : now.getUTCFullYear();
+  const safeMonth = Number.isInteger(month) && month >= 1 && month <= 12 ? month : now.getUTCMonth() + 1;
   const monthPrefix = `${safeYear}-${String(safeMonth).padStart(2, '0')}`;
 
   const [lands, paymentsRes, prefs] = await Promise.all([

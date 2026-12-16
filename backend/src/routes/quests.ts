@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { requireAuth } from '../middleware/require_auth';
 import type { AppEnv } from '../types';
-import { computeWorldLevelAfterXp } from '../utils/gamification';
+import { computeWorldLevelAfterXp, XP_PER_LEVEL } from '../utils/gamification';
 
 export const questRoutes = new Hono<AppEnv>();
 questRoutes.use('*', requireAuth);
@@ -38,7 +38,7 @@ questRoutes.get('/', async (c) => {
 
   if (!user) return c.json({ error: 'User not found' }, 404);
 
-  const nextLevelXp = Math.max(2000, (Math.floor(user.xp / 2000) + 1) * 2000);
+  const nextLevelXp = Math.max(XP_PER_LEVEL, user.world_level * XP_PER_LEVEL);
   const xpToNextLevel = Math.max(0, nextLevelXp - user.xp);
 
   return c.json({
@@ -48,8 +48,8 @@ questRoutes.get('/', async (c) => {
       nextLevelXp,
       xpToNextLevel,
       streakDays: user.streak_days,
-      weeklyBonusXp: 120,
-      nextUnlockLabel: `Lvl ${user.world_level + 1} · Windmill`,
+      weeklyBonusXp: 0,
+      nextUnlockLabel: `Lvl ${user.world_level + 1}`,
     },
     quests: questsRes.results.map((q) => ({
       id: q.id,

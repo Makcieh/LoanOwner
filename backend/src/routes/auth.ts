@@ -1,9 +1,10 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { deriveInitials, hashPassword, resolveJwtSecret, signJwt, verifyPassword } from '../auth';
-import { ensureDemoUser, seedStarterWorldForUser } from '../db/seed_demo';
+import { initializeFreshUserWorld } from '../db/init_user_world';
 import { requireAuth } from '../middleware/require_auth';
 import type { AppEnv } from '../types';
+import { XP_PER_LEVEL } from '../utils/gamification';
 
 const signUpSchema = z.object({
   fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(80),
@@ -29,7 +30,7 @@ interface UserRow {
 }
 
 function formatUserResponse(row: Omit<UserRow, 'password_hash' | 'password_salt'>) {
-  const nextLevelXp = Math.max(2000, (Math.floor(row.xp / 2000) + 1) * 2000);
+  const nextLevelXp = Math.max(XP_PER_LEVEL, row.world_level * XP_PER_LEVEL);
   return {
     id: row.id,
     fullName: row.full_name,
@@ -64,12 +65,12 @@ authRoutes.post('/signup', async (c) => {
 
   await c.env.DB.prepare(
     `INSERT INTO users (id, full_name, initials, email, password_hash, password_salt, xp, world_level, streak_days, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 1280, 12, 14, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, 0, 1, 0, ?)`
   )
     .bind(userId, fullName, initials, email, hash, salt, now)
     .run();
 
-  await seedStarterWorldForUser(c.env.DB, userId, fullName, initials);
+  await initializeFreshUserWorld(c.env.DB, userId, fullName, initials);
 
   const secret = resolveJwtSecret(c.env);
   const token = await signJwt(userId, email, secret);
@@ -82,9 +83,9 @@ authRoutes.post('/signup', async (c) => {
         full_name: fullName,
         initials,
         email,
-        xp: 1280,
-        world_level: 12,
-        streak_days: 14,
+        xp: 0,
+        world_level: 1,
+        streak_days: 0,
       }),
     },
     201
@@ -115,17 +116,6 @@ authRoutes.post('/signin', async (c) => {
     return c.json({ error: 'Invalid email or password' }, 401);
   }
 
-  const secret = resolveJwtSecret(c.env);
-  const token = await signJwt(user.id, user.email, secret);
-
-  return c.json({
-    token,
-    user: formatUserResponse(user),
-  });
-});
-
-authRoutes.post('/demo', async (c) => {
-  const user = await ensureDemoUser(c.env.DB);
   const secret = resolveJwtSecret(c.env);
   const token = await signJwt(user.id, user.email, secret);
 

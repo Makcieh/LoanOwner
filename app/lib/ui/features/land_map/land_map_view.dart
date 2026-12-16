@@ -110,7 +110,9 @@ class _LandMapViewState extends State<LandMapView> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isDesktop = constraints.maxWidth >= kDesktopBreakpoint;
+        final isDesktop = isDesktopShell(context);
+        final useTwoColumnGrid = constraints.maxWidth >= 720;
+        final useThreeMetrics = constraints.maxWidth >= 680;
         return Column(
           children: [
             _LandMapTopBar(isDesktop: isDesktop),
@@ -129,10 +131,11 @@ class _LandMapViewState extends State<LandMapView> {
                         if (!isDesktop) ...[
                           _MobileQuickToolsBar(unreadCount: controller.unreadNotificationsCount),
                           const SizedBox(height: 14),
-                          _MobileHeroSummaryCard(summary: summary),
-                        ] else ...[
-                          _WebMetricsRow(summary: summary),
                         ],
+                        if (useThreeMetrics)
+                          _WebMetricsRow(summary: summary)
+                        else
+                          _MobileHeroSummaryCard(summary: summary),
                         const SizedBox(height: 20),
 
                         // World tabs + Structure chips
@@ -182,22 +185,37 @@ class _LandMapViewState extends State<LandMapView> {
                         // Floating Land Plots Feed / Grid
                         if (lands.isEmpty)
                           OrchardCard(
+                            backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
                             child: Center(
                               child: Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 28),
+                                padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 12),
                                 child: Column(
                                   children: [
-                                    Icon(
-                                      Icons.landscape_outlined,
-                                      size: 44,
-                                      color: Theme.of(context).colorScheme.outline,
+                                    const FloatingLandIsland(
+                                      structureType: 'farm',
+                                      stage: 1,
+                                      height: 150,
+                                      showCaretakers: false,
                                     ),
-                                    const SizedBox(height: 10),
+                                    const SizedBox(height: 12),
                                     Text(
-                                      'No lands match this filter yet.',
-                                      style: Theme.of(context).textTheme.titleMedium,
+                                      controller.lands.isEmpty
+                                          ? 'Your world is ready — claim your first land!'
+                                          : 'No lands match this filter yet.',
+                                      textAlign: TextAlign.center,
+                                      style: Theme.of(context).textTheme.headlineSmall,
                                     ),
-                                    const SizedBox(height: 10),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      controller.lands.isEmpty
+                                          ? 'Turn any loan or savings goal into a living Farm, House, Hotel, or Orchard plot.'
+                                          : 'Try another filter or plant a new land plot.',
+                                      textAlign: TextAlign.center,
+                                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 16),
                                     FilledButton.icon(
                                       onPressed: () => context.go('/create'),
                                       icon: const Icon(Icons.add_location_alt, size: 18),
@@ -208,7 +226,7 @@ class _LandMapViewState extends State<LandMapView> {
                               ),
                             ),
                           )
-                        else if (isDesktop)
+                        else if (useTwoColumnGrid)
                           GridView.builder(
                             shrinkWrap: true,
                             physics: const NeverScrollableScrollPhysics(),
@@ -217,7 +235,7 @@ class _LandMapViewState extends State<LandMapView> {
                               crossAxisCount: 2,
                               mainAxisSpacing: 20,
                               crossAxisSpacing: 20,
-                              mainAxisExtent: 380,
+                              mainAxisExtent: 412,
                             ),
                             itemBuilder: (context, index) => _LandPlotCard(
                               land: lands[index],
@@ -323,15 +341,7 @@ class _LandMapTopBar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: cs.primary,
-              borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-            ),
-            child: Icon(Icons.landscape, color: cs.onPrimary, size: 20),
-          ),
+          const LoanOwnerLogo(size: 38, borderRadius: 10),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -635,7 +645,7 @@ class _LandPlotCard extends StatelessWidget {
             structureType: land.structureType,
             stage: land.stage,
             owners: land.owners,
-            height: isDesktop ? 168 : 158,
+            height: isDesktop ? 204 : 196,
           ),
           const SizedBox(height: 8),
           OrchardProgressBar(

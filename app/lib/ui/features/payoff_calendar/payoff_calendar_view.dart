@@ -19,7 +19,8 @@ class PayoffCalendarView extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isDesktop = constraints.maxWidth >= kDesktopBreakpoint;
+        final isDesktop = isDesktopShell(context);
+        final useSideColumn = constraints.maxWidth >= 780;
         return Column(
           children: [
             _CalendarHeader(
@@ -36,13 +37,13 @@ class PayoffCalendarView extends StatelessWidget {
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1200),
-                    child: isDesktop
+                    child: useSideColumn
                         ? Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Expanded(
                                 flex: 13,
-                                child: _DecemberCalendarCard(events: events, isDesktop: true),
+                                child: _MonthlyCalendarCard(events: events, isDesktop: true),
                               ),
                               const SizedBox(width: 20),
                               Expanded(
@@ -59,7 +60,7 @@ class PayoffCalendarView extends StatelessWidget {
                           )
                         : Column(
                             children: [
-                              _DecemberCalendarCard(events: events, isDesktop: false),
+                              _MonthlyCalendarCard(events: events, isDesktop: false),
                               const SizedBox(height: 16),
                               _UpcomingDueCard(upcoming: upcoming),
                               const SizedBox(height: 16),
@@ -93,6 +94,12 @@ class _CalendarHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    final now = DateTime.now();
+    const months = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+    final monthTitle = '${months[now.month - 1]} ${now.year}';
 
     return Container(
       padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 16, vertical: 14),
@@ -115,7 +122,7 @@ class _CalendarHeader extends StatelessWidget {
                 Text(
                   isDesktop
                       ? 'Track upcoming loan installments, co-owner reminders, and payoff milestones.'
-                      : 'December 2026 · $dueCount due dates',
+                      : '$monthTitle · $dueCount due dates',
                   style: tt.bodySmall,
                 ),
               ],
@@ -129,7 +136,7 @@ class _CalendarHeader extends StatelessWidget {
               border: Border.all(color: cs.outlineVariant),
             ),
             child: Text(
-              isDesktop ? '${formatPeso(dueTotal)} due in Dec' : '${formatPeso(dueTotal)} due',
+              '${formatPeso(dueTotal)} due',
               style: LoanOwnerTheme.monoSm(context, color: cs.primary),
             ),
           ),
@@ -139,8 +146,8 @@ class _CalendarHeader extends StatelessWidget {
   }
 }
 
-class _DecemberCalendarCard extends StatelessWidget {
-  const _DecemberCalendarCard({required this.events, required this.isDesktop});
+class _MonthlyCalendarCard extends StatelessWidget {
+  const _MonthlyCalendarCard({required this.events, required this.isDesktop});
 
   final List<CalendarEvent> events;
   final bool isDesktop;
@@ -149,15 +156,31 @@ class _DecemberCalendarCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-
-    // Dec 2026 starts on Tuesday (index 2): pad with Nov 29, 30 and end with Jan 1, 2
-    final cells = <(int day, bool inMonth)>[
-      (29, false),
-      (30, false),
-      for (var d = 1; d <= 31; d++) (d, true),
-      (1, false),
-      (2, false),
+    final now = DateTime.now();
+    const months = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
     ];
+    const shortMonths = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final monthTitle = '${months[now.month - 1]} ${now.year}';
+    final todayLabel = 'Today (${shortMonths[now.month - 1]} ${now.day})';
+
+    final firstOfMonth = DateTime(now.year, now.month, 1);
+    final leadingBlanks = firstOfMonth.weekday % 7; // Sunday = 0
+    final daysInMonth = DateTime(now.year, now.month + 1, 0).day;
+    final prevMonthDays = DateTime(now.year, now.month, 0).day;
+
+    final cells = <(int day, bool inMonth)>[
+      for (var i = leadingBlanks - 1; i >= 0; i--) (prevMonthDays - i, false),
+      for (var d = 1; d <= daysInMonth; d++) (d, true),
+    ];
+    var nextDay = 1;
+    while (cells.length % 7 != 0) {
+      cells.add((nextDay++, false));
+    }
 
     final eventsByDay = <int, List<CalendarEvent>>{};
     for (final e in events) {
@@ -179,12 +202,12 @@ class _DecemberCalendarCard extends StatelessWidget {
             spacing: 12,
             runSpacing: 6,
             children: [
-              Text('December 2026', style: tt.titleLarge),
+              Text(monthTitle, style: tt.titleLarge),
               Wrap(
                 spacing: 12,
                 runSpacing: 4,
                 children: [
-                  _LegendDot(color: cs.primary, label: isDesktop ? 'Today (Dec 14)' : 'Due date'),
+                  _LegendDot(color: cs.primary, label: isDesktop ? todayLabel : 'Due date'),
                   if (isDesktop) ...[
                     _LegendDot(color: cs.error, label: 'Due Date'),
                     _LegendDot(color: cs.secondary, label: 'Paid'),
@@ -220,7 +243,7 @@ class _DecemberCalendarCard extends StatelessWidget {
             ),
             itemBuilder: (context, index) {
               final (day, inMonth) = cells[index];
-              final isToday = inMonth && day == 14;
+              final isToday = inMonth && day == now.day;
               final dayEvents = inMonth ? (eventsByDay[day] ?? const <CalendarEvent>[]) : const <CalendarEvent>[];
               final hasDue = dayEvents.any((e) => e.type == 'due');
               final hasPaid = dayEvents.any((e) => e.type == 'paid');
@@ -347,6 +370,12 @@ class _UpcomingDueCard extends StatelessWidget {
         children: [
           Text('Upcoming Due Dates', style: tt.titleLarge),
           const SizedBox(height: 12),
+          if (upcoming.isEmpty)
+            Text(
+              'No upcoming due dates yet. Claim a land to start tracking due dates.',
+              style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+            )
+          else
           for (final item in upcoming) ...[
             InkWell(
               onTap: () => context.go('/pay?landId=${item.landId}'),

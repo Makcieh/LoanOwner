@@ -1,11 +1,11 @@
 {
-    "name": "loanowner",
-    "short_name": "loanowner",
+    "name": "LoanOwner — Gamified Debt Tracker",
+    "short_name": "LoanOwner",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#221814",
+    "theme_color": "#D97746",
+    "description": "Every payment builds your world. Turn loans and savings goals into living land.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

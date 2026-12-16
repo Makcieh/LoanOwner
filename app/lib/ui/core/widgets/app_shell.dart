@@ -6,6 +6,11 @@ import 'tactile_components.dart';
 
 const double kDesktopBreakpoint = 900.0;
 
+/// Returns true when the app window is wide enough to render the persistent
+/// desktop navigation rail shell (avoiding duplicate mobile brand bars).
+bool isDesktopShell(BuildContext context) =>
+    MediaQuery.sizeOf(context).width >= kDesktopBreakpoint;
+
 class AppShell extends StatelessWidget {
   const AppShell({
     super.key,
@@ -185,25 +190,18 @@ class _WebNavigationRail extends StatelessWidget {
         children: [
           Expanded(
             child: SingleChildScrollView(
+              primary: false,
               padding: const EdgeInsets.all(20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Brand Mark (matches Stitch Web Rail)
+                  // Brand Mark (Official Stitch Sign-In pixel-art logo)
                   InkWell(
                     onTap: () => context.go('/'),
                     borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
                     child: Row(
                       children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: cs.primary,
-                            borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-                          ),
-                          child: Icon(Icons.landscape, color: cs.onPrimary, size: 22),
-                        ),
+                        const LoanOwnerLogo(size: 42, borderRadius: 11),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(

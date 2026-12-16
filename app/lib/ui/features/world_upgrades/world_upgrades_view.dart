@@ -19,7 +19,9 @@ class WorldUpgradesView extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isDesktop = constraints.maxWidth >= kDesktopBreakpoint;
+        final isDesktop = isDesktopShell(context);
+        final caretakerCols = constraints.maxWidth >= 820 ? 4 : 2;
+        final landmarkCols = constraints.maxWidth >= 700 ? 2 : 1;
         final tt = Theme.of(context).textTheme;
 
         return Column(
@@ -44,7 +46,7 @@ class WorldUpgradesView extends StatelessWidget {
                           physics: const NeverScrollableScrollPhysics(),
                           itemCount: caretakers.length,
                           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: isDesktop ? 4 : 2,
+                            crossAxisCount: caretakerCols,
                             mainAxisSpacing: 14,
                             crossAxisSpacing: 14,
                             mainAxisExtent: 268,
@@ -62,7 +64,7 @@ class WorldUpgradesView extends StatelessWidget {
                           physics: const NeverScrollableScrollPhysics(),
                           itemCount: landmarks.length,
                           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: isDesktop ? 2 : 1,
+                            crossAxisCount: landmarkCols,
                             mainAxisSpacing: 14,
                             crossAxisSpacing: 14,
                             mainAxisExtent: 172,

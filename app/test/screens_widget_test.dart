@@ -3,7 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:loanowner/app.dart';
 import 'package:loanowner/data/repositories/loanowner_controller.dart';
+import 'package:loanowner/domain/models/models.dart';
 import 'package:loanowner/ui/core/widgets/floating_land_island.dart';
+import 'package:loanowner/ui/core/widgets/tactile_components.dart';
 
 void main() {
   setUpAll(() {
@@ -28,81 +30,114 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// Creates an authenticated controller populated with one test land + one payment for populated-state screen tests.
+  Future<LoanOwnerController> controllerWithOneLand() async {
+    final ctrl = LoanOwnerController(startAuthenticated: true);
+    final land = await ctrl.createLand(
+      name: 'My Farm Plot',
+      purpose: 'Equipment',
+      category: 'my_lands',
+      structureType: 'farm',
+      totalAmount: 10000,
+      dueDate: '2026-12-28',
+      products: const [LandProduct(id: 'p1', name: 'Solar Pump', amount: 10000)],
+      owners: const [],
+    );
+    await ctrl.logPayment(landId: land.id, amount: 4000, method: 'GCash', referenceNote: 'Ref #1');
+    return ctrl;
+  }
+
   const mobileSize = Size(390, 844);
+  const mediumDesktopSize = Size(960, 844);
   const webSize = Size(1280, 900);
 
-  group('All 12 Stitch Views render cleanly on Mobile & Web viewports', () {
-    testWidgets('1. Sign In (Mobile & Web) and signs into world', (tester) async {
+  group('All 12 Stitch Views render cleanly in v0.1 across Mobile, Medium Desktop & Web', () {
+    testWidgets('1. Sign In (Mobile & Web) uses Stitch logo and starts empty', (tester) async {
       await pumpRoute(tester, route: '/sign-in', viewport: mobileSize, authenticated: false);
+      expect(find.byType(LoanOwnerLogo), findsOneWidget);
       expect(find.text('Welcome back'), findsOneWidget);
-      expect(find.text('Sign In to Your World'), findsOneWidget);
+      expect(find.text('maya@loanowner.app'), findsNothing);
 
       await pumpRoute(tester, route: '/sign-in', viewport: webSize, authenticated: false);
       expect(find.text('Living Loan & Savings World'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).at(0), 'owner@example.com');
+      await tester.enterText(find.byType(TextField).at(1), 'secret1234');
       await tester.tap(find.text('Sign In to Your World'));
       await tester.pumpAndSettle();
       expect(find.text('Land Map Overview'), findsOneWidget);
     });
 
-    testWidgets('2. Sign Up (Mobile & Web)', (tester) async {
+    testWidgets('2. Sign Up (Mobile & Web) uses Stitch logo', (tester) async {
       await pumpRoute(tester, route: '/sign-up', viewport: mobileSize, authenticated: false);
+      expect(find.byType(LoanOwnerLogo), findsOneWidget);
       expect(find.text('Claim your first plot'), findsOneWidget);
-      expect(find.text('Create Account & Claim Land'), findsOneWidget);
 
       await pumpRoute(tester, route: '/sign-up', viewport: webSize, authenticated: false);
-      expect(find.text('BPI House'), findsOneWidget);
-      expect(find.text('GLoan Hotel'), findsOneWidget);
+      expect(find.text('House Plot'), findsOneWidget);
+      expect(find.text('Hotel Plot'), findsOneWidget);
     });
 
-    testWidgets('3. Land Map Overview (Mobile & Web) with quick payment modal', (tester) async {
+    testWidgets('3. Land Map Overview (Empty v0.1, Medium Desktop no duplicate header, & Populated)', (tester) async {
+      // Clean empty v0.1 state
       await pumpRoute(tester, route: '/', viewport: mobileSize);
-      expect(find.text('Active Loan Balance'), findsOneWidget);
-      expect(find.text('SLoan'), findsOneWidget);
-      expect(find.text('GLoan'), findsOneWidget);
+      expect(find.text('Your world is ready — claim your first land!'), findsOneWidget);
 
-      await pumpRoute(tester, route: '/', viewport: webSize);
+      // Medium desktop (960px): rail active -> shows Web header, NO duplicate mobile "Claim Land" brand bar
+      final populated = await controllerWithOneLand();
+      await pumpRoute(tester, route: '/', viewport: mediumDesktopSize, controller: populated);
       expect(find.text('Land Map Overview'), findsOneWidget);
-      expect(find.text('Possible Lands to Develop'), findsOneWidget);
+      expect(find.text('LoanOwner'), findsOneWidget); // Only in left rail, NOT duplicated!
 
-      // Open quick payment modal on SLoan
+      // Full web desktop + quick payment modal
+      await pumpRoute(tester, route: '/', viewport: webSize, controller: populated);
+      expect(find.text('My Farm Plot'), findsOneWidget);
+      expect(find.text('Possible Lands to Develop'), findsOneWidget);
       await tester.tap(find.text('Add Payment').first);
       await tester.pumpAndSettle();
       expect(find.text('Stages of the Land'), findsOneWidget);
       await tester.tap(find.text('Confirm Payment'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Stage 2'), findsWidgets);
+      expect(populated.lands.first.paidAmount, greaterThan(4000));
     });
 
-    testWidgets('4. Create Land (Mobile & Web) plants a new land', (tester) async {
+    testWidgets('4. Create Land (Mobile & Web) plants a real land from empty fields', (tester) async {
       await pumpRoute(tester, route: '/create', viewport: mobileSize);
       expect(find.text('Claim New Land'), findsOneWidget);
       expect(find.text('What is this Loan?'), findsOneWidget);
 
-      final ctrl = LoanOwnerController();
+      final ctrl = LoanOwnerController(startAuthenticated: true);
       await pumpRoute(tester, route: '/create', viewport: webSize, controller: ctrl);
-      expect(find.text('SLoan per product'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).at(0), 'Emergency Fund');
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, -600));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('₱15,000'));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, 600));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Claim & Plant Land'));
       await tester.pumpAndSettle();
       expect(find.text('Land planted! Ready on your Land Map.'), findsOneWidget);
-      expect(ctrl.lands.length, 5);
+      expect(ctrl.lands.length, 1);
     });
 
     testWidgets('5. Land Detail (Mobile & Web)', (tester) async {
-      await pumpRoute(tester, route: '/lands/land_gloan', viewport: mobileSize);
-      expect(find.text('GLoan'), findsOneWidget);
+      final ctrl = await controllerWithOneLand();
+      final id = ctrl.lands.first.id;
+      await pumpRoute(tester, route: '/lands/$id', viewport: mobileSize, controller: ctrl);
+      expect(find.text('My Farm Plot'), findsOneWidget);
       expect(find.text('Co-Owner Breakdown'), findsOneWidget);
       expect(find.text('Payment History'), findsOneWidget);
 
-      await pumpRoute(tester, route: '/lands/land_gloan', viewport: webSize);
-      expect(find.text('Marco Reyes (MR)'), findsOneWidget);
+      await pumpRoute(tester, route: '/lands/$id', viewport: webSize, controller: ctrl);
+      expect(find.text('Itemized Products'), findsOneWidget);
     });
 
-    testWidgets('6. Land Owners (Mobile & Web) invites new caretaker', (tester) async {
+    testWidgets('6. Land Owners (Mobile & Web) invites caretaker from clean start', (tester) async {
       await pumpRoute(tester, route: '/owners', viewport: mobileSize);
-      expect(find.text('Active Caretakers'), findsOneWidget);
-      expect(find.text('Marco Reyes'), findsOneWidget);
+      expect(find.text('1 People'), findsOneWidget);
 
-      final ctrl = LoanOwnerController();
+      final ctrl = LoanOwnerController(startAuthenticated: true);
       await pumpRoute(tester, route: '/owners', viewport: webSize, controller: ctrl);
       await tester.enterText(find.byType(TextField), 'Liza Cruz');
       await tester.tap(find.text('Invite'));
@@ -110,16 +145,17 @@ void main() {
       expect(find.text('Liza Cruz'), findsOneWidget);
     });
 
-    testWidgets('7. Payoff Quests (Mobile & Web) claims XP', (tester) async {
-      await pumpRoute(tester, route: '/quests', viewport: mobileSize);
-      expect(find.text('World Level 12'), findsOneWidget);
-      expect(find.text('Co-Owner Sync'), findsOneWidget);
+    testWidgets('7. Payoff Quests (Mobile & Web) claims ready onboarding quest', (tester) async {
+      final ctrl = await controllerWithOneLand();
+      await pumpRoute(tester, route: '/quests', viewport: mobileSize, controller: ctrl);
+      expect(find.text('World Level 1'), findsOneWidget);
+      expect(find.text('Claim Your First Land'), findsOneWidget);
 
-      final ctrl = LoanOwnerController();
       await pumpRoute(tester, route: '/quests', viewport: webSize, controller: ctrl);
-      await tester.tap(find.text('Claim XP'));
+      await tester.tap(find.text('Claim XP').first);
       await tester.pumpAndSettle();
-      expect(ctrl.user.xp, 1480);
+      expect(ctrl.user.xp, 550);
+      expect(ctrl.user.worldLevel, 2);
     });
 
     testWidgets('8. Payoff Calendar (Mobile & Web)', (tester) async {
@@ -127,21 +163,21 @@ void main() {
       expect(find.text('Payoff Calendar'), findsOneWidget);
       expect(find.text('Upcoming Due Dates'), findsOneWidget);
 
-      await pumpRoute(tester, route: '/calendar', viewport: webSize);
-      expect(find.text('December 2026'), findsOneWidget);
+      final ctrl = await controllerWithOneLand();
+      await pumpRoute(tester, route: '/calendar', viewport: webSize, controller: ctrl);
       expect(find.text('Due Reminders'), findsOneWidget);
     });
 
-    testWidgets('9. World Upgrades (Mobile & Web) unlocks caretaker', (tester) async {
-      await pumpRoute(tester, route: '/upgrades', viewport: mobileSize);
+    testWidgets('9. World Upgrades (Mobile & Web) unlocks caretaker with earned XP', (tester) async {
+      final ctrl = await controllerWithOneLand(); // 400 XP earned
+      await pumpRoute(tester, route: '/upgrades', viewport: mobileSize, controller: ctrl);
       expect(find.text('Caretaker Crew'), findsOneWidget);
       expect(find.text('Island Landmarks'), findsOneWidget);
 
-      final ctrl = LoanOwnerController();
       await pumpRoute(tester, route: '/upgrades', viewport: webSize, controller: ctrl);
       await tester.tap(find.text('Unlock · 400 XP'));
       await tester.pumpAndSettle();
-      expect(ctrl.user.xp, 880);
+      expect(ctrl.user.xp, 0);
     });
 
     testWidgets('10. Monthly Insights (Mobile & Web)', (tester) async {
@@ -149,32 +185,34 @@ void main() {
       expect(find.text('Monthly Insights'), findsOneWidget);
       expect(find.text('Contribution by Land'), findsOneWidget);
 
-      await pumpRoute(tester, route: '/insights', viewport: webSize);
+      final ctrl = await controllerWithOneLand();
+      await pumpRoute(tester, route: '/insights', viewport: webSize, controller: ctrl);
       expect(find.text('6-Month Payoff & Savings Trend'), findsOneWidget);
       expect(find.text('Projected Debt-Free'), findsOneWidget);
     });
 
-    testWidgets('11. Log Payment (Mobile & Web) logs payment & awards XP', (tester) async {
-      await pumpRoute(tester, route: '/pay?landId=land_sloan', viewport: mobileSize);
-      expect(find.text('Log Payment'), findsOneWidget);
-      expect(find.text('1. Which land are you paying?'), findsOneWidget);
+    testWidgets('11. Log Payment (Empty & Populated Mobile & Web)', (tester) async {
+      await pumpRoute(tester, route: '/pay', viewport: mobileSize);
+      expect(find.text('No lands planted yet'), findsOneWidget);
 
-      final ctrl = LoanOwnerController();
-      await pumpRoute(tester, route: '/pay?landId=land_sloan', viewport: webSize, controller: ctrl);
+      final ctrl = await controllerWithOneLand();
+      final id = ctrl.lands.first.id;
+      await pumpRoute(tester, route: '/pay?landId=$id', viewport: webSize, controller: ctrl);
+      await tester.tap(find.text('₱2,400'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Confirm & Log Payment'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Payment logged!'), findsOneWidget);
-      expect(ctrl.findLand('land_sloan')!.paidAmount, 2400);
+      expect(ctrl.findLand(id)!.paidAmount, 6400);
     });
 
-    testWidgets('12. Notifications (Mobile & Web) marks all read', (tester) async {
+    testWidgets('12. Notifications (Empty & Populated Mobile & Web) marks all read', (tester) async {
       await pumpRoute(tester, route: '/notifications', viewport: mobileSize);
-      expect(find.text('Notifications'), findsOneWidget);
-      expect(find.text('System Notifications'), findsOneWidget);
+      expect(find.textContaining("You're all caught up"), findsOneWidget);
 
-      final ctrl = LoanOwnerController();
+      final ctrl = await controllerWithOneLand(); // Has 1 milestone notification
       await pumpRoute(tester, route: '/notifications', viewport: webSize, controller: ctrl);
-      expect(ctrl.unreadNotificationsCount, 3);
+      expect(ctrl.unreadNotificationsCount, 1);
       await tester.tap(find.text('Mark all read'));
       await tester.pumpAndSettle();
       expect(ctrl.unreadNotificationsCount, 0);

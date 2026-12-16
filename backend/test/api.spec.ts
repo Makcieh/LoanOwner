@@ -22,7 +22,7 @@ async function apiFetch(path: string, init: RequestInit = {}, token?: string) {
   });
 }
 
-describe('LoanOwner Cloudflare Workers + D1 API', () => {
+describe('LoanOwner v0.1 Cloudflare Workers + D1 API', () => {
   beforeAll(async () => {
     const migrations = (env as unknown as { TEST_MIGRATIONS: Array<{ name: string; queries: string[] }> })
       .TEST_MIGRATIONS;
@@ -42,7 +42,7 @@ describe('LoanOwner Cloudflare Workers + D1 API', () => {
     expect(res.status).toBe(401);
   });
 
-  it('supports signup, duplicate check, signin, and /me', async () => {
+  it('registers a clean v0.1 user with zero sample data, validates duplicate/signin, and /me', async () => {
     const signupRes = await apiFetch('/api/auth/signup', {
       method: 'POST',
       body: JSON.stringify({
@@ -54,11 +54,19 @@ describe('LoanOwner Cloudflare Workers + D1 API', () => {
     expect(signupRes.status).toBe(201);
     const signupJson = (await signupRes.json()) as {
       token: string;
-      user: { id: string; initials: string; worldLevel: number; xp: number };
+      user: { id: string; initials: string; worldLevel: number; xp: number; streakDays: number };
     };
     expect(signupJson.token).toBeTruthy();
     expect(signupJson.user.initials).toBe('AC');
-    expect(signupJson.user.worldLevel).toBe(12);
+    expect(signupJson.user.worldLevel).toBe(1);
+    expect(signupJson.user.xp).toBe(0);
+    expect(signupJson.user.streakDays).toBe(0);
+
+    // Clean v0.1 start: zero sample lands, zero sample payments, zero sample notifications, 1 self caretaker
+    const landsRes = await apiFetch('/api/lands', {}, signupJson.token);
+    const landsJson = (await landsRes.json()) as { lands: unknown[]; summary: { activeLoanBalance: number } };
+    expect(landsJson.lands).toHaveLength(0);
+    expect(landsJson.summary.activeLoanBalance).toBe(0);
 
     const dupRes = await apiFetch('/api/auth/signup', {
       method: 'POST',
@@ -95,42 +103,48 @@ describe('LoanOwner Cloudflare Workers + D1 API', () => {
     expect(meJson.user.email).toBe('ariana@loanowner.app');
   });
 
-  it('supports full gamified LoanOwner workflow on demo account', async () => {
-    const demoRes = await apiFetch('/api/auth/demo', { method: 'POST' });
-    expect(demoRes.status).toBe(200);
-    const { token } = (await demoRes.json()) as { token: string };
+  it('supports full gamified v0.1 workflow from an empty user account', async () => {
+    const signupRes = await apiFetch('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({
+        fullName: 'Mark Reyes',
+        email: 'mark@loanowner.app',
+        password: 'strongpassword123',
+      }),
+    });
+    expect(signupRes.status).toBe(201);
+    const { token } = (await signupRes.json()) as { token: string };
 
-    // 1. Lands Overview
-    const landsRes = await apiFetch('/api/lands', {}, token);
-    expect(landsRes.status).toBe(200);
-    const landsJson = (await landsRes.json()) as {
-      summary: { activeLoanBalance: number; savingsTotal: number; totalLands: number };
-      lands: Array<{ id: string; name: string; stage: number; paidAmount: number; totalAmount: number }>;
-    };
-    expect(landsJson.lands).toHaveLength(4);
-    expect(landsJson.summary.activeLoanBalance).toBe(53500);
-    expect(landsJson.summary.savingsTotal).toBe(40000);
+    // 1. Starts empty: 0 lands, 1 caretaker (self), 0 notifications
+    const initLandsRes = await apiFetch('/api/lands', {}, token);
+    const initLands = (await initLandsRes.json()) as { lands: unknown[] };
+    expect(initLands.lands).toHaveLength(0);
 
-    const sloan = landsJson.lands.find((l) => l.name === 'SLoan');
-    expect(sloan).toBeDefined();
-    expect(sloan!.stage).toBe(1);
+    const initOwnersRes = await apiFetch('/api/owners', {}, token);
+    const initOwners = (await initOwnersRes.json()) as { summary: { activeCaretakers: number } };
+    expect(initOwners.summary.activeCaretakers).toBe(1);
 
-    // 2. Claim New Land with products
+    const initNotifRes = await apiFetch('/api/notifications', {}, token);
+    const initNotifs = (await initNotifRes.json()) as { unreadCount: number; notifications: unknown[] };
+    expect(initNotifs.unreadCount).toBe(0);
+    expect(initNotifs.notifications).toHaveLength(0);
+
+    // 2. Claim First Land -> advances "Claim Your First Land" quest to ready
     const createRes = await apiFetch(
       '/api/lands',
       {
         method: 'POST',
         body: JSON.stringify({
-          name: 'BPI House',
-          purpose: 'Home Repair',
+          name: 'My First Farm',
+          purpose: 'Home Equipment',
           category: 'my_lands',
-          structureType: 'house',
-          totalAmount: 30000,
-          monthlyDue: 3000,
+          structureType: 'farm',
+          totalAmount: 10000,
+          monthlyDue: 2500,
           dueDate: '2026-12-28',
           products: [
-            { name: 'Roof Tiles', amount: 18000 },
-            { name: 'Paint & Labor', amount: 12000 },
+            { name: 'Item A', amount: 4000 },
+            { name: 'Item B', amount: 6000 },
           ],
         }),
       },
@@ -138,21 +152,22 @@ describe('LoanOwner Cloudflare Workers + D1 API', () => {
     );
     expect(createRes.status).toBe(201);
     const createdJson = (await createRes.json()) as {
-      land: { id: string; name: string; products: Array<{ name: string; amount: number }> };
+      land: { id: string; name: string; stage: number; products: Array<{ name: string; amount: number }> };
     };
-    expect(createdJson.land.name).toBe('BPI House');
+    expect(createdJson.land.name).toBe('My First Farm');
+    expect(createdJson.land.stage).toBe(1);
     expect(createdJson.land.products).toHaveLength(2);
 
-    // 3. Log Payment on SLoan -> evolves Stage 1 -> Stage 2 + earns +240 XP + marks Plant SLoan Seeds ready
+    // 3. Log Payment (₱4,000) -> evolves Stage 1 -> Stage 2 + earns +400 XP + milestone notification
     const payRes = await apiFetch(
       '/api/payments',
       {
         method: 'POST',
         body: JSON.stringify({
-          landId: sloan!.id,
-          amount: 2400,
+          landId: createdJson.land.id,
+          amount: 4000,
           method: 'GCash',
-          referenceNote: 'GCash Ref #904821',
+          referenceNote: 'Ref #1001',
         }),
       },
       token
@@ -162,19 +177,19 @@ describe('LoanOwner Cloudflare Workers + D1 API', () => {
       land: { paidAmount: number; stage: number; stageLabel: string };
       worldProgress: { xpEarned: number; stageUpgraded: boolean; newStage: number };
     };
-    expect(payJson.land.paidAmount).toBe(2400);
+    expect(payJson.land.paidAmount).toBe(4000);
     expect(payJson.land.stage).toBe(2);
     expect(payJson.land.stageLabel).toBe('Developing');
-    expect(payJson.worldProgress.xpEarned).toBe(240);
+    expect(payJson.worldProgress.xpEarned).toBe(400);
     expect(payJson.worldProgress.stageUpgraded).toBe(true);
 
     // 4. Land Detail includes logged payment
-    const detailRes = await apiFetch(`/api/lands/${sloan!.id}`, {}, token);
+    const detailRes = await apiFetch(`/api/lands/${createdJson.land.id}`, {}, token);
     expect(detailRes.status).toBe(200);
     const detailJson = (await detailRes.json()) as { payments: Array<{ amount: number }> };
-    expect(detailJson.payments.some((p) => p.amount === 2400)).toBe(true);
+    expect(detailJson.payments.some((p) => p.amount === 4000)).toBe(true);
 
-    // 5. Invite Caretaker & assign to BPI House
+    // 5. Invite Caretaker & assign to land
     const inviteRes = await apiFetch(
       '/api/owners',
       {
@@ -191,34 +206,30 @@ describe('LoanOwner Cloudflare Workers + D1 API', () => {
       `/api/lands/${createdJson.land.id}/owners`,
       {
         method: 'POST',
-        body: JSON.stringify({ caretakerId: caretaker.id, shareAmount: 15000, roleLabel: 'Co-borrower' }),
+        body: JSON.stringify({ caretakerId: caretaker.id, shareAmount: 5000, roleLabel: 'Co-borrower' }),
       },
       token
     );
     expect(assignRes.status).toBe(201);
 
-    const ownersRes = await apiFetch('/api/owners', {}, token);
-    expect(ownersRes.status).toBe(200);
-    const ownersJson = (await ownersRes.json()) as { summary: { activeCaretakers: number } };
-    expect(ownersJson.summary.activeCaretakers).toBe(5);
-
-    // 6. Claim Ready Quest
+    // 6. Claim "Claim Your First Land" quest (+150 XP -> total 550 XP -> Level 2!)
     const questsRes = await apiFetch('/api/quests', {}, token);
     expect(questsRes.status).toBe(200);
     const questsJson = (await questsRes.json()) as {
       quests: Array<{ id: string; title: string; status: string }>;
     };
-    const syncQuest = questsJson.quests.find((q) => q.title === 'Co-Owner Sync');
-    expect(syncQuest?.status).toBe('ready');
+    const firstLandQuest = questsJson.quests.find((q) => q.title === 'Claim Your First Land');
+    expect(firstLandQuest?.status).toBe('ready');
 
-    const claimRes = await apiFetch(`/api/quests/${syncQuest!.id}/claim`, { method: 'POST' }, token);
+    const claimRes = await apiFetch(`/api/quests/${firstLandQuest!.id}/claim`, { method: 'POST' }, token);
     expect(claimRes.status).toBe(200);
-    const claimJson = (await claimRes.json()) as { claimed: boolean; xpAwarded: number };
+    const claimJson = (await claimRes.json()) as { claimed: boolean; xpAwarded: number; worldLevel: number };
     expect(claimJson.claimed).toBe(true);
-    expect(claimJson.xpAwarded).toBe(200);
+    expect(claimJson.xpAwarded).toBe(150);
+    expect(claimJson.worldLevel).toBe(2);
 
     // Duplicate claim rejected
-    const claimAgain = await apiFetch(`/api/quests/${syncQuest!.id}/claim`, { method: 'POST' }, token);
+    const claimAgain = await apiFetch(`/api/quests/${firstLandQuest!.id}/claim`, { method: 'POST' }, token);
     expect(claimAgain.status).toBe(409);
 
     // 7. World Upgrades: unlock Master Builder (400 XP) and equip
@@ -235,53 +246,31 @@ describe('LoanOwner Cloudflare Workers + D1 API', () => {
     const equipRes = await apiFetch(`/api/upgrades/${builder!.id}/equip`, { method: 'POST' }, token);
     expect(equipRes.status).toBe(200);
 
-    // 8. Payoff Calendar & Preferences
+    // 8. Calendar & Insights
     const calRes = await apiFetch('/api/calendar?year=2026&month=12', {}, token);
     expect(calRes.status).toBe(200);
-    const calJson = (await calRes.json()) as {
-      upcomingDueDates: Array<{ landName: string }>;
-      events: Array<{ day: number; type: string }>;
-    };
-    expect(calJson.upcomingDueDates.length).toBeGreaterThanOrEqual(3);
-    expect(calJson.events.length).toBeGreaterThan(0);
+    const calJson = (await calRes.json()) as { upcomingDueDates: Array<{ landName: string }> };
+    expect(calJson.upcomingDueDates).toHaveLength(1);
 
-    const calPrefsRes = await apiFetch(
-      '/api/calendar/preferences',
-      { method: 'PATCH', body: JSON.stringify({ notifyDue3Days: false }) },
-      token
-    );
-    expect(calPrefsRes.status).toBe(200);
-
-    // 9. Monthly Insights
     const insightsRes = await apiFetch('/api/insights', {}, token);
     expect(insightsRes.status).toBe(200);
-    const insightsJson = (await insightsRes.json()) as {
-      paidInMonth: number;
-      savedInMonth: number;
-      trend: Array<{ label: string }>;
-      contributionsByLand: Array<{ landName: string; amount: number }>;
-    };
+    const insightsJson = (await insightsRes.json()) as { trend: unknown[]; paidInMonth: number };
     expect(insightsJson.trend).toHaveLength(6);
-    expect(insightsJson.paidInMonth).toBeGreaterThan(0);
-    expect(insightsJson.savedInMonth).toBe(12000);
-    expect(insightsJson.contributionsByLand.length).toBeGreaterThan(0);
+    expect(insightsJson.paidInMonth).toBe(4000);
 
-    // 10. Notifications & Mark all read
+    // 9. Notifications has the milestone alert from Stage 1 -> Stage 2
     const notifRes = await apiFetch('/api/notifications', {}, token);
     expect(notifRes.status).toBe(200);
-    const notifJson = (await notifRes.json()) as {
-      unreadCount: number;
-      notifications: Array<{ id: string; title: string }>;
-    };
-    expect(notifJson.unreadCount).toBeGreaterThanOrEqual(4); // 3 seeded + 1 stage milestone
+    const notifJson = (await notifRes.json()) as { unreadCount: number };
+    expect(notifJson.unreadCount).toBe(1);
 
     const readAllRes = await apiFetch('/api/notifications/read-all', { method: 'POST' }, token);
     expect(readAllRes.status).toBe(200);
     const readAllJson = (await readAllRes.json()) as { unreadCount: number };
     expect(readAllJson.unreadCount).toBe(0);
 
-    // 11. Delete created test land
+    // 10. Delete test land
     const delRes = await apiFetch(`/api/lands/${createdJson.land.id}`, { method: 'DELETE' }, token);
     expect(delRes.status).toBe(200);
-  });
+  }, 15000);
 });

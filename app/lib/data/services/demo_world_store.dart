@@ -1,12 +1,15 @@
 import '../../domain/models/models.dart';
 import '../../ui/core/utils/formatters.dart';
 
-/// Complete interactive local store matching the Stitch designs and Cloudflare D1 seed.
-/// Used seamlessly when running standalone/demo or when no remote API_BASE_URL is configured.
+/// Clean v0.1 local world store with zero pre-populated sample data.
+/// New users begin at World Level 1 (0 XP, 0 lands, 0 payments, 0 notifications)
+/// with their own caretaker profile, starter onboarding quests, and upgrades catalog.
 class DemoWorldStore {
   DemoWorldStore() {
     reset();
   }
+
+  static const int xpPerLevel = 500;
 
   late UserProfile user;
   late List<LandPlot> lands;
@@ -21,447 +24,97 @@ class DemoWorldStore {
   int _idCounter = 100;
   String _nextId(String prefix) => '${prefix}_${_idCounter++}';
 
-  void reset({String fullName = 'Maya Santos', String email = 'maya@loanowner.app'}) {
-    final initials = _deriveInitials(fullName == 'Maya Santos' ? 'You Now' : fullName);
+  void reset({String fullName = 'Loan Owner', String email = ''}) {
+    final displayName = fullName.trim().isEmpty ? 'Loan Owner' : fullName.trim();
+    final initials = _deriveInitials(displayName);
     user = UserProfile(
-      id: 'user_demo',
-      fullName: fullName,
+      id: 'user_local',
+      fullName: displayName,
       initials: initials,
-      email: email,
-      xp: 1280,
-      worldLevel: 12,
-      nextLevelXp: 2000,
-      streakDays: 14,
+      email: email.trim(),
+      xp: 0,
+      worldLevel: 1,
+      nextLevelXp: xpPerLevel,
+      streakDays: 0,
     );
 
     caretakers = [
       Caretaker(
         id: 'ct_self',
         name: 'You (Owner)',
-        rawName: fullName,
+        rawName: displayName,
         initials: initials,
         roleTitle: 'Primary Farmer',
         avatarKey: 'farmer',
         colorTone: 'primary',
         isSelf: true,
-        landsCount: 4,
-        primaryLandId: 'land_sloan',
-        primaryLandName: 'SLoan',
-        primaryLandCategory: 'my_lands',
-        totalShare: 80000,
-        totalPaid: 47000,
-        progressPercent: 59,
-      ),
-      const Caretaker(
-        id: 'ct_marco',
-        name: 'Marco Reyes',
-        rawName: 'Marco Reyes',
-        initials: 'MR',
-        roleTitle: 'Gardener',
-        avatarKey: 'gardener',
-        colorTone: 'secondary',
-        isSelf: false,
-        landsCount: 1,
-        primaryLandId: 'land_gloan',
-        primaryLandName: 'GLoan',
-        primaryLandCategory: 'shared',
-        totalShare: 25000,
-        totalPaid: 17500,
-        progressPercent: 70,
-      ),
-      const Caretaker(
-        id: 'ct_carlo',
-        name: 'Carlo Mendoza',
-        rawName: 'Carlo Mendoza',
-        initials: 'CM',
-        roleTitle: 'Builder',
-        avatarKey: 'builder',
-        colorTone: 'tertiary',
-        isSelf: false,
-        landsCount: 1,
-        primaryLandId: 'land_carlo',
-        primaryLandName: "Carlo's House",
-        primaryLandCategory: 'shared',
-        totalShare: 20000,
-        totalPaid: 7000,
-        progressPercent: 35,
-      ),
-      const Caretaker(
-        id: 'ct_bea',
-        name: 'Bea Santos',
-        rawName: 'Bea Santos',
-        initials: 'BS',
-        roleTitle: 'Harvester',
-        avatarKey: 'harvester',
-        colorTone: 'secondary',
-        isSelf: false,
-        landsCount: 1,
-        primaryLandId: 'land_orchard',
-        primaryLandName: 'Emergency Orchard',
-        primaryLandCategory: 'savings',
-        totalShare: 20000,
-        totalPaid: 20000,
-        progressPercent: 100,
-      ),
-    ];
-
-    lands = [
-      LandPlot(
-        id: 'land_sloan',
-        name: 'SLoan',
-        purpose: 'Shopping / Items',
-        category: 'my_lands',
-        structureType: 'farm',
-        totalAmount: 15000,
-        paidAmount: 0,
-        remainingAmount: 15000,
-        monthlyDue: 2400,
-        interestRate: 3.5,
-        dueDate: '2026-12-20',
-        dueDateLabel: 'Dec 20',
-        stage: 1,
-        stageLabel: 'Poor',
+        landsCount: 0,
+        totalShare: 0,
+        totalPaid: 0,
         progressPercent: 0,
-        level: 1,
-        owners: [
-          LandOwnerShare(
-            id: 'lo_1',
-            caretakerId: 'ct_self',
-            name: 'You',
-            initials: initials,
-            roleLabel: 'Primary Caretaker',
-            avatarKey: 'farmer',
-            colorTone: 'primary',
-            isSelf: true,
-            shareAmount: 15000,
-            paidAmount: 0,
-          ),
-        ],
-        products: const [
-          LandProduct(id: 'prod_1', name: 'Air Fryer', amount: 3500),
-          LandProduct(id: 'prod_2', name: 'Phone & Case', amount: 11500),
-        ],
-      ),
-      LandPlot(
-        id: 'land_carlo',
-        name: "Carlo's House",
-        purpose: 'Home Repair',
-        category: 'shared',
-        structureType: 'house',
-        totalAmount: 40000,
-        paidAmount: 14000,
-        remainingAmount: 26000,
-        monthlyDue: 3250,
-        interestRate: 2.4,
-        dueDate: '2027-01-05',
-        dueDateLabel: 'Jan 05',
-        stage: 2,
-        stageLabel: 'Developing',
-        progressPercent: 35,
-        level: 3,
-        owners: [
-          const LandOwnerShare(
-            id: 'lo_2',
-            caretakerId: 'ct_carlo',
-            name: 'Carlo Mendoza',
-            initials: 'CM',
-            roleLabel: 'Builder',
-            avatarKey: 'builder',
-            colorTone: 'tertiary',
-            isSelf: false,
-            shareAmount: 20000,
-            paidAmount: 7000,
-          ),
-          LandOwnerShare(
-            id: 'lo_3',
-            caretakerId: 'ct_self',
-            name: 'You',
-            initials: initials,
-            roleLabel: 'Co-owner',
-            avatarKey: 'farmer',
-            colorTone: 'primary',
-            isSelf: true,
-            shareAmount: 20000,
-            paidAmount: 7000,
-          ),
-        ],
-        products: const [],
-      ),
-      LandPlot(
-        id: 'land_gloan',
-        name: 'GLoan',
-        purpose: 'Business & Travel',
-        category: 'shared',
-        structureType: 'hotel',
-        totalAmount: 50000,
-        paidAmount: 37500,
-        remainingAmount: 12500,
-        monthlyDue: 6250,
-        interestRate: 3.2,
-        dueDate: '2026-12-24',
-        dueDateLabel: 'Dec 24',
-        stage: 3,
-        stageLabel: 'Growing',
-        progressPercent: 75,
-        level: 6,
-        owners: [
-          LandOwnerShare(
-            id: 'lo_4',
-            caretakerId: 'ct_self',
-            name: 'You',
-            initials: initials,
-            roleLabel: 'Owner',
-            avatarKey: 'farmer',
-            colorTone: 'primary',
-            isSelf: true,
-            shareAmount: 25000,
-            paidAmount: 20000,
-          ),
-          const LandOwnerShare(
-            id: 'lo_5',
-            caretakerId: 'ct_marco',
-            name: 'Marco Reyes',
-            initials: 'MR',
-            roleLabel: 'Gardener',
-            avatarKey: 'gardener',
-            colorTone: 'secondary',
-            isSelf: false,
-            shareAmount: 25000,
-            paidAmount: 17500,
-          ),
-        ],
-        products: const [],
-      ),
-      LandPlot(
-        id: 'land_orchard',
-        name: 'Emergency Orchard',
-        purpose: 'Emergency Savings',
-        category: 'savings',
-        structureType: 'orchard',
-        totalAmount: 40000,
-        paidAmount: 40000,
-        remainingAmount: 0,
-        monthlyDue: 4000,
-        interestRate: 0,
-        dueDate: '2026-12-31',
-        dueDateLabel: 'Goal',
-        stage: 4,
-        stageLabel: 'Done',
-        progressPercent: 100,
-        level: 8,
-        owners: [
-          LandOwnerShare(
-            id: 'lo_6',
-            caretakerId: 'ct_self',
-            name: 'You',
-            initials: initials,
-            roleLabel: 'Owner',
-            avatarKey: 'farmer',
-            colorTone: 'primary',
-            isSelf: true,
-            shareAmount: 20000,
-            paidAmount: 20000,
-          ),
-          const LandOwnerShare(
-            id: 'lo_7',
-            caretakerId: 'ct_bea',
-            name: 'Bea Santos',
-            initials: 'BS',
-            roleLabel: 'Harvester',
-            avatarKey: 'harvester',
-            colorTone: 'secondary',
-            isSelf: false,
-            shareAmount: 20000,
-            paidAmount: 20000,
-          ),
-        ],
-        products: const [],
       ),
     ];
 
-    payments = [
-      PaymentRecord(
-        id: 'pay_1',
-        landId: 'land_gloan',
-        landName: 'GLoan',
-        caretakerId: 'ct_self',
-        caretakerName: 'You',
-        caretakerInitials: initials,
-        isSelf: true,
-        amount: 5000,
-        method: 'GCash',
-        referenceNote: 'GCash Ref #904821',
-        xpEarned: 500,
-        paidAt: '2026-12-10T10:30:00Z',
-        dateLabel: 'Dec 10',
-      ),
-      PaymentRecord(
-        id: 'pay_2',
-        landId: 'land_orchard',
-        landName: 'Emergency Orchard',
-        caretakerId: 'ct_self',
-        caretakerName: 'You',
-        caretakerInitials: initials,
-        isSelf: true,
-        amount: 6000,
-        method: 'GCash',
-        referenceNote: 'December savings deposit',
-        xpEarned: 600,
-        paidAt: '2026-12-08T11:00:00Z',
-        dateLabel: 'Dec 08',
-      ),
-      const PaymentRecord(
-        id: 'pay_3',
-        landId: 'land_carlo',
-        landName: "Carlo's House",
-        caretakerId: 'ct_carlo',
-        caretakerName: 'Carlo Mendoza',
-        caretakerInitials: 'CM',
-        isSelf: false,
-        amount: 3750,
-        method: 'Bank Transfer',
-        referenceNote: 'Shared house installment',
-        xpEarned: 375,
-        paidAt: '2026-12-06T09:00:00Z',
-        dateLabel: 'Dec 06',
-      ),
-      const PaymentRecord(
-        id: 'pay_4',
-        landId: 'land_orchard',
-        landName: 'Emergency Orchard',
-        caretakerId: 'ct_bea',
-        caretakerName: 'Bea Santos',
-        caretakerInitials: 'BS',
-        isSelf: false,
-        amount: 6000,
-        method: 'Bank Transfer',
-        referenceNote: 'Goal completion deposit',
-        xpEarned: 600,
-        paidAt: '2026-12-04T15:20:00Z',
-        dateLabel: 'Dec 04',
-      ),
-      const PaymentRecord(
-        id: 'pay_5',
-        landId: 'land_gloan',
-        landName: 'GLoan',
-        caretakerId: 'ct_marco',
-        caretakerName: 'Marco Reyes',
-        caretakerInitials: 'MR',
-        isSelf: false,
-        amount: 6250,
-        method: 'Bank Transfer',
-        referenceNote: 'BPI Transfer #48102',
-        xpEarned: 625,
-        paidAt: '2026-12-02T14:15:00Z',
-        dateLabel: 'Dec 02',
-      ),
-      PaymentRecord(
-        id: 'pay_6',
-        landId: 'land_carlo',
-        landName: "Carlo's House",
-        caretakerId: 'ct_self',
-        caretakerName: 'You',
-        caretakerInitials: initials,
-        isSelf: true,
-        amount: 3750,
-        method: 'Maya',
-        referenceNote: 'Maya Ref #31209',
-        xpEarned: 375,
-        paidAt: '2026-12-01T16:40:00Z',
-        dateLabel: 'Dec 01',
-      ),
-      PaymentRecord(
-        id: 'pay_7',
-        landId: 'land_gloan',
-        landName: 'GLoan',
-        caretakerId: 'ct_self',
-        caretakerName: 'You',
-        caretakerInitials: initials,
-        isSelf: true,
-        amount: 7500,
-        method: 'GCash',
-        referenceNote: 'November installment',
-        xpEarned: 750,
-        paidAt: '2026-11-24T12:00:00Z',
-        dateLabel: 'Nov 24',
-      ),
-      const PaymentRecord(
-        id: 'pay_8',
-        landId: 'land_gloan',
-        landName: 'GLoan',
-        caretakerId: 'ct_marco',
-        caretakerName: 'Marco Reyes',
-        caretakerInitials: 'MR',
-        isSelf: false,
-        amount: 6250,
-        method: 'GCash',
-        referenceNote: 'Marco November share',
-        xpEarned: 625,
-        paidAt: '2026-11-15T18:00:00Z',
-        dateLabel: 'Nov 15',
-      ),
-    ];
+    lands = [];
+    payments = [];
+    notifications = [];
 
     quests = const [
       QuestItem(
-        id: 'q_1',
-        landId: 'land_carlo',
-        title: 'Co-Owner Sync',
-        description: "Pay alongside Carlo on Carlo's House",
-        iconKey: 'handshake',
-        xpReward: 200,
-        currentProgress: 2,
-        targetProgress: 2,
-        progressUnit: 'payments',
-        dueLabel: '2 / 2 payments · Ready to claim',
-        status: 'ready',
-        actionLabel: 'Claim XP',
-        actionRoute: '',
-      ),
-      QuestItem(
-        id: 'q_2',
-        landId: 'land_gloan',
-        title: 'Finish GLoan Roof',
-        description: 'Reach 85% payoff on GLoan Hotel',
-        iconKey: 'castle',
-        xpReward: 250,
-        currentProgress: 37500,
-        targetProgress: 42500,
-        progressUnit: 'pesos',
-        dueLabel: '₱37,500 / ₱42,500 (₱5,000 left)',
-        status: 'active',
-        actionLabel: 'Open GLoan',
-        actionRoute: '/lands/land_gloan',
-      ),
-      QuestItem(
-        id: 'q_3',
-        landId: 'land_sloan',
-        title: 'Plant SLoan Seeds',
-        description: 'Pay ₱1,500 to reach Stage 2',
+        id: 'q_first_land',
+        title: 'Claim Your First Land',
+        description: 'Create your first loan or savings plot on the map',
         iconKey: 'agriculture',
         xpReward: 150,
         currentProgress: 0,
-        targetProgress: 1500,
-        progressUnit: 'pesos',
-        dueLabel: '₱0 / ₱1,500 · Due Dec 20',
+        targetProgress: 1,
+        progressUnit: 'lands',
+        dueLabel: '0 / 1 land',
+        status: 'active',
+        actionLabel: 'Create Land',
+        actionRoute: '/create',
+      ),
+      QuestItem(
+        id: 'q_first_payment',
+        title: 'First Payoff Step',
+        description: 'Log your first payment to evolve a land past Stage 1',
+        iconKey: 'castle',
+        xpReward: 200,
+        currentProgress: 0,
+        targetProgress: 1,
+        progressUnit: 'payments',
+        dueLabel: '0 / 1 payment',
+        status: 'active',
+        actionLabel: 'Log Payment',
+        actionRoute: '/pay',
+      ),
+      QuestItem(
+        id: 'q_invite_owner',
+        title: 'Team Up with a Co-Owner',
+        description: 'Invite a co-borrower, lender, or saver to your world',
+        iconKey: 'handshake',
+        xpReward: 200,
+        currentProgress: 0,
+        targetProgress: 1,
+        progressUnit: 'invites',
+        dueLabel: '0 / 1 invite',
+        status: 'active',
+        actionLabel: 'Land Owners',
+        actionRoute: '/owners',
+      ),
+      QuestItem(
+        id: 'q_complete_land',
+        title: 'Complete Your First Land',
+        description: 'Reach 100% payoff or savings goal on any land',
+        iconKey: 'check_circle',
+        xpReward: 500,
+        currentProgress: 0,
+        targetProgress: 1,
+        progressUnit: 'completed',
+        dueLabel: '0 / 1 completed',
         status: 'active',
         actionLabel: 'Go to Map',
         actionRoute: '/',
-      ),
-      QuestItem(
-        id: 'q_4',
-        landId: 'land_orchard',
-        title: 'Emergency Orchard Goal',
-        description: 'Completed 100% savings target',
-        iconKey: 'check_circle',
-        xpReward: 400,
-        currentProgress: 40000,
-        targetProgress: 40000,
-        progressUnit: 'pesos',
-        dueLabel: 'Claimed (+400 XP)',
-        status: 'claimed',
-        actionLabel: 'Claimed',
-        actionRoute: '',
       ),
     ];
 
@@ -471,7 +124,7 @@ class DemoWorldStore {
         slug: 'master-farmer',
         category: 'caretaker',
         title: 'Master Farmer',
-        subtitle: 'SLoan Plot',
+        subtitle: 'Starter Caretaker',
         imageKey: 'caretaker_farmer',
         xpCost: 0,
         requiredLevel: 1,
@@ -483,7 +136,7 @@ class DemoWorldStore {
         slug: 'master-builder',
         category: 'caretaker',
         title: 'Master Builder',
-        subtitle: "Carlo's House",
+        subtitle: 'House Specialist',
         imageKey: 'caretaker_builder',
         xpCost: 400,
         requiredLevel: 1,
@@ -495,7 +148,7 @@ class DemoWorldStore {
         slug: 'royal-gardener',
         category: 'caretaker',
         title: 'Royal Gardener',
-        subtitle: 'GLoan Hotel',
+        subtitle: 'Hotel Specialist',
         imageKey: 'caretaker_gardener',
         xpCost: 600,
         requiredLevel: 1,
@@ -507,7 +160,7 @@ class DemoWorldStore {
         slug: 'golden-harvester',
         category: 'caretaker',
         title: 'Golden Harvester',
-        subtitle: 'Orchard Bonus',
+        subtitle: 'Orchard Specialist',
         imageKey: 'caretaker_harvester',
         xpCost: 800,
         requiredLevel: 1,
@@ -522,10 +175,10 @@ class DemoWorldStore {
         slug: 'farm-windmill',
         category: 'landmark',
         title: 'Farm Windmill',
-        subtitle: 'Unlocks at World Level 13',
+        subtitle: 'Unlocks at World Level 5',
         imageKey: 'land_farm',
         xpCost: 0,
-        requiredLevel: 13,
+        requiredLevel: 5,
         unlocked: false,
         equipped: false,
       ),
@@ -534,75 +187,12 @@ class DemoWorldStore {
         slug: 'golden-wishing-well',
         category: 'landmark',
         title: 'Golden Wishing Well',
-        subtitle: 'Earned from Orchard 100% goal',
+        subtitle: 'Unlocks at World Level 10',
         imageKey: 'land_orchard',
         xpCost: 0,
-        requiredLevel: 1,
-        unlocked: true,
-        equipped: true,
-      ),
-    ];
-
-    notifications = const [
-      AppNotification(
-        id: 'notif_1',
-        landId: 'land_sloan',
-        category: 'due_soon',
-        badgeLabel: 'Due in 3 days',
-        timeLabel: 'Dec 17',
-        title: 'SLoan Farm installment due',
-        body: 'Pay ₱2,400 to keep your 14-day streak and level up SLoan Farm to Stage 2.',
-        amountLabel: '₱2,400 due',
-        actorInitials: '',
-        iconKey: 'schedule',
-        actionLabel: 'Log Payment',
-        actionRoute: '/pay?landId=land_sloan',
-        isRead: false,
-      ),
-      AppNotification(
-        id: 'notif_2',
-        landId: 'land_carlo',
-        category: 'co_owners',
-        badgeLabel: 'Co-Owner Activity',
-        timeLabel: '2h ago',
-        title: "Carlo Mendoza logged ₱3,750 on Carlo's House",
-        body: 'Verified Bank Transfer receipt attached (+375 XP).',
-        amountLabel: '',
-        actorInitials: 'CM',
-        iconKey: 'group',
-        actionLabel: "View Carlo's House",
-        actionRoute: '/lands/land_carlo',
-        isRead: false,
-      ),
-      AppNotification(
-        id: 'notif_3',
-        landId: 'land_orchard',
-        category: 'milestones',
-        badgeLabel: 'Milestone Reached',
-        timeLabel: 'Yesterday',
-        title: 'Emergency Orchard hit 100%!',
-        body: 'Unlocked Stage 4 Golden Orchard and earned +400 World XP.',
-        amountLabel: '',
-        actorInitials: '',
-        iconKey: 'park',
-        actionLabel: 'View Orchard',
-        actionRoute: '/lands/land_orchard',
-        isRead: false,
-      ),
-      AppNotification(
-        id: 'notif_4',
-        landId: 'land_gloan',
-        category: 'due_soon',
-        badgeLabel: 'Upcoming',
-        timeLabel: 'Dec 24',
-        title: 'GLoan Hotel due next week',
-        body: 'Scheduled installment of ₱6,250 shared with Marco Reyes.',
-        amountLabel: '₱6,250',
-        actorInitials: '',
-        iconKey: 'event_upcoming',
-        actionLabel: 'Open GLoan',
-        actionRoute: '/lands/land_gloan',
-        isRead: true,
+        requiredLevel: 10,
+        unlocked: false,
+        equipped: false,
       ),
     ];
 
@@ -663,8 +253,11 @@ class DemoWorldStore {
     );
   }
 
-  (List<CalendarEvent>, List<UpcomingDueItem>, int) computeCalendar({int year = 2026, int month = 12}) {
-    final prefix = '$year-${month.toString().padLeft(2, '0')}';
+  (List<CalendarEvent>, List<UpcomingDueItem>, int) computeCalendar({int? year, int? month}) {
+    final now = DateTime.now();
+    final safeYear = year ?? now.year;
+    final safeMonth = month ?? now.month;
+    final prefix = '$safeYear-${safeMonth.toString().padLeft(2, '0')}';
     final activeLoans = lands.where((l) => !l.isSavings && l.remainingAmount > 0).toList()
       ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
 
@@ -719,60 +312,109 @@ class DemoWorldStore {
   }
 
   MonthlyInsights computeInsights() {
-    int paidDec = 0;
-    int paidCount = 0;
-    int savedDec = 0;
-    final contrib = <String, LandContribution>{};
+    final now = DateTime.now();
+    const shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const fullMonths = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+    final currentPrefix = '${now.year}-${now.month.toString().padLeft(2, '0')}';
+    final prevDate = DateTime.utc(now.year, now.month - 1, 1);
+    final prevPrefix = '${prevDate.year}-${prevDate.month.toString().padLeft(2, '0')}';
+    final periodLabel = '${fullMonths[now.month - 1]} ${now.year}';
 
+    final slotKeys = <String>[];
+    final slotPaid = <String, int>{};
+    final slotSaved = <String, int>{};
+    final slotLabels = <String, String>{};
+    for (var offset = 5; offset >= 0; offset--) {
+      final d = DateTime.utc(now.year, now.month - offset, 1);
+      final k = '${d.year}-${d.month.toString().padLeft(2, '0')}';
+      slotKeys.add(k);
+      slotPaid[k] = 0;
+      slotSaved[k] = 0;
+      slotLabels[k] = shortMonths[d.month - 1];
+    }
+
+    int paidThisMonth = 0;
+    int paidCount = 0;
+    int savedThisMonth = 0;
+    int prevTotal = 0;
+    final contrib = <String, LandContribution>{};
     final landById = {for (final l in lands) l.id: l};
+
     for (final p in payments) {
-      if (!p.paidAt.startsWith('2026-12')) continue;
+      final ym = p.paidAt.length >= 7 ? p.paidAt.substring(0, 7) : '';
       final land = landById[p.landId];
       final isSavings = land?.isSavings ?? false;
-      if (isSavings) {
-        savedDec += p.amount;
-      } else {
-        paidDec += p.amount;
-        paidCount += 1;
+
+      if (slotPaid.containsKey(ym)) {
+        if (isSavings) {
+          slotSaved[ym] = (slotSaved[ym] ?? 0) + p.amount;
+        } else {
+          slotPaid[ym] = (slotPaid[ym] ?? 0) + p.amount;
+        }
       }
-      final prev = contrib[p.landId];
-      contrib[p.landId] = LandContribution(
-        landId: p.landId,
-        landName: p.landName,
-        category: land?.category ?? 'my_lands',
-        structureType: land?.structureType ?? 'farm',
-        amount: (prev?.amount ?? 0) + p.amount,
-      );
+
+      if (ym == currentPrefix) {
+        if (isSavings) {
+          savedThisMonth += p.amount;
+        } else {
+          paidThisMonth += p.amount;
+          paidCount += 1;
+        }
+        final prev = contrib[p.landId];
+        contrib[p.landId] = LandContribution(
+          landId: p.landId,
+          landName: p.landName,
+          category: land?.category ?? 'my_lands',
+          structureType: land?.structureType ?? 'farm',
+          amount: (prev?.amount ?? 0) + p.amount,
+        );
+      } else if (ym == prevPrefix) {
+        prevTotal += p.amount;
+      }
+    }
+
+    final currentTotal = paidThisMonth + savedThisMonth;
+    final paceDelta = prevTotal > 0 ? (((currentTotal - prevTotal) / prevTotal) * 100).round() : 0;
+    final remainingDebt =
+        lands.where((l) => !l.isSavings).fold<int>(0, (s, l) => s + l.remainingAmount);
+
+    String projectedLabel = 'No active loans';
+    if (remainingDebt > 0) {
+      if (currentTotal > 0) {
+        final monthsLeft = (remainingDebt / currentTotal).ceil();
+        final target = DateTime.utc(now.year, now.month + monthsLeft, 1);
+        projectedLabel = '${shortMonths[target.month - 1]} ${target.year}';
+      } else {
+        projectedLabel = 'Log a payment';
+      }
+    } else if (lands.any((l) => !l.isSavings)) {
+      projectedLabel = 'Debt-Free!';
     }
 
     final trend = [
-      const MonthlyTrendPoint(monthKey: '2026-07', label: 'Jul', paid: 9500, saved: 5000),
-      const MonthlyTrendPoint(monthKey: '2026-08', label: 'Aug', paid: 11250, saved: 5500),
-      const MonthlyTrendPoint(monthKey: '2026-09', label: 'Sep', paid: 12750, saved: 6000),
-      const MonthlyTrendPoint(monthKey: '2026-10', label: 'Oct', paid: 14500, saved: 8500),
-      const MonthlyTrendPoint(monthKey: '2026-11', label: 'Nov', paid: 16250, saved: 9500),
-      MonthlyTrendPoint(monthKey: '2026-12', label: 'Dec', paid: paidDec, saved: savedDec),
+      for (final k in slotKeys)
+        MonthlyTrendPoint(
+          monthKey: k,
+          label: slotLabels[k]!,
+          paid: slotPaid[k] ?? 0,
+          saved: slotSaved[k] ?? 0,
+        ),
     ];
-
-    final remainingDebt =
-        lands.where((l) => !l.isSavings).fold<int>(0, (s, l) => s + l.remainingAmount);
-    final pace = (paidDec + savedDec).clamp(10000, 1000000);
-    final monthsLeft = remainingDebt > 0 ? (remainingDebt / pace).ceil() : 0;
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    final target = DateTime.utc(2026, 12 + monthsLeft, 1);
 
     final sortedContrib = contrib.values.toList()..sort((a, b) => b.amount.compareTo(a.amount));
 
     return MonthlyInsights(
-      periodLabel: 'December 2026',
-      paidInMonth: paidDec,
+      periodLabel: periodLabel,
+      paidInMonth: paidThisMonth,
       paidInstallmentsCount: paidCount,
-      savedInMonth: savedDec,
-      monthlyPace: paidDec + savedDec,
-      paceDeltaPercent: 18,
+      savedInMonth: savedThisMonth,
+      monthlyPace: currentTotal,
+      paceDeltaPercent: paceDelta,
       remainingDebt: remainingDebt,
-      projectedDebtFreeLabel:
-          remainingDebt == 0 ? 'Debt-Free!' : '${months[target.month - 1]} ${target.year}',
+      projectedDebtFreeLabel: projectedLabel,
       trend: trend,
       contributionsByLand: sortedContrib,
     );
@@ -804,7 +446,7 @@ class DemoWorldStore {
       paidAmount: 0,
       remainingAmount: totalAmount,
       monthlyDue: (totalAmount / 6).round().clamp(500, totalAmount),
-      interestRate: structureType == 'orchard' ? 0 : 3.2,
+      interestRate: structureType == 'orchard' ? 0 : 0,
       dueDate: dueDate,
       dueDateLabel: formatMonthDay(dueDate),
       stage: 1,
@@ -831,6 +473,7 @@ class DemoWorldStore {
     );
 
     lands = [...lands, plot];
+    _advanceGlobalQuest('lands');
     _recalculateCaretakers();
     return plot;
   }
@@ -866,17 +509,20 @@ class DemoWorldStore {
 
     final xpEarned = (amount / 10).round().clamp(25, 10000);
     final nextXp = user.xp + xpEarned;
-    final leveledUp = user.xp < 2000 && nextXp >= 2000;
-    final nextLevel = leveledUp ? user.worldLevel + 1 : user.worldLevel;
+    final nextLevel = (nextXp ~/ xpPerLevel) + 1;
+    final resolvedLevel = nextLevel > user.worldLevel ? nextLevel : user.worldLevel;
 
     user = user.copyWith(
       xp: nextXp,
-      worldLevel: nextLevel,
-      nextLevelXp: nextXp >= 2000 ? 4000 : 2000,
+      worldLevel: resolvedLevel,
+      nextLevelXp: resolvedLevel * xpPerLevel,
       streakDays: user.streakDays + 1,
     );
 
     lands = [...lands]..[index] = updatedLand;
+
+    final now = DateTime.now().toUtc();
+    final isoNow = now.toIso8601String();
 
     payments = [
       PaymentRecord(
@@ -891,39 +537,19 @@ class DemoWorldStore {
         method: method,
         referenceNote: referenceNote,
         xpEarned: xpEarned,
-        paidAt: '2026-12-14T15:00:00Z',
-        dateLabel: 'Dec 14',
+        paidAt: isoNow,
+        dateLabel: formatMonthDay(isoNow),
       ),
       ...payments,
     ];
 
-    // Advance quests linked to this land
-    quests = quests.map((q) {
-      if (q.landId == land.id && q.status == 'active') {
-        final nextProgress = q.progressUnit == 'pesos'
-            ? updatedLand.paidAmount.clamp(0, q.targetProgress)
-            : (q.currentProgress + 1).clamp(0, q.targetProgress);
-        final isReady = nextProgress >= q.targetProgress;
-        return q.copyWith(
-          currentProgress: nextProgress,
-          status: isReady ? 'ready' : 'active',
-          dueLabel: isReady
-              ? 'Ready to claim'
-              : '${formatPeso(nextProgress)} / ${formatPeso(q.targetProgress)}',
-          actionLabel: isReady ? 'Claim XP' : q.actionLabel,
-        );
-      }
-      return q;
-    }).toList();
-
-    // Unlock level-gated landmarks if leveled up
-    if (nextLevel >= 13) {
-      landmarkUpgrades = landmarkUpgrades
-          .map((u) => u.requiredLevel <= nextLevel ? u.copyWith(unlocked: true) : u)
-          .toList();
+    _advanceGlobalQuest('payments');
+    if (updatedLand.progressPercent >= 100) {
+      _advanceGlobalQuest('completed');
     }
 
-    // Add milestone notification on stage upgrade
+    _unlockLevelLandmarks(resolvedLevel);
+
     final stageUpgraded = updatedLand.stage > prevStage;
     if (stageUpgraded) {
       notifications = [
@@ -966,6 +592,7 @@ class DemoWorldStore {
       progressPercent: 0,
     );
     caretakers = [...caretakers, ct];
+    _advanceGlobalQuest('invites');
     return ct;
   }
 
@@ -1003,22 +630,20 @@ class DemoWorldStore {
     if (quest.status != 'ready') return 0;
 
     final nextXp = user.xp + quest.xpReward;
-    final nextLevel = user.xp < 2000 && nextXp >= 2000 ? user.worldLevel + 1 : user.worldLevel;
+    final nextLevel = (nextXp ~/ xpPerLevel) + 1;
+    final resolvedLevel = nextLevel > user.worldLevel ? nextLevel : user.worldLevel;
+
     user = user.copyWith(
       xp: nextXp,
-      worldLevel: nextLevel,
-      nextLevelXp: nextXp >= 2000 ? 4000 : 2000,
+      worldLevel: resolvedLevel,
+      nextLevelXp: resolvedLevel * xpPerLevel,
     );
     quests = [...quests]..[idx] = quest.copyWith(
         status: 'claimed',
         dueLabel: 'Claimed (+${quest.xpReward} XP)',
         actionLabel: 'Claimed',
       );
-    if (nextLevel >= 13) {
-      landmarkUpgrades = landmarkUpgrades
-          .map((u) => u.requiredLevel <= nextLevel ? u.copyWith(unlocked: true) : u)
-          .toList();
-    }
+    _unlockLevelLandmarks(resolvedLevel);
     return quest.xpReward;
   }
 
@@ -1062,6 +687,28 @@ class DemoWorldStore {
     preferences = next;
   }
 
+  void _advanceGlobalQuest(String unit) {
+    quests = quests.map((q) {
+      if (q.progressUnit == unit && q.status == 'active') {
+        final nextProgress = (q.currentProgress + 1).clamp(0, q.targetProgress);
+        final isReady = nextProgress >= q.targetProgress;
+        return q.copyWith(
+          currentProgress: nextProgress,
+          status: isReady ? 'ready' : 'active',
+          dueLabel: isReady ? 'Ready to claim' : '$nextProgress / ${q.targetProgress} $unit',
+          actionLabel: isReady ? 'Claim XP' : q.actionLabel,
+        );
+      }
+      return q;
+    }).toList();
+  }
+
+  void _unlockLevelLandmarks(int level) {
+    landmarkUpgrades = landmarkUpgrades
+        .map((u) => u.requiredLevel <= level ? u.copyWith(unlocked: true) : u)
+        .toList();
+  }
+
   void _recalculateCaretakers() {
     caretakers = caretakers.map((ct) {
       int share = 0;
@@ -1088,9 +735,9 @@ class DemoWorldStore {
         colorTone: ct.colorTone,
         isSelf: ct.isSelf,
         landsCount: count,
-        primaryLandId: primary?.id ?? ct.primaryLandId,
-        primaryLandName: primary?.name ?? ct.primaryLandName,
-        primaryLandCategory: primary?.category ?? ct.primaryLandCategory,
+        primaryLandId: primary?.id,
+        primaryLandName: primary?.name,
+        primaryLandCategory: primary?.category,
         totalShare: share,
         totalPaid: paid,
         progressPercent: share > 0 ? ((paid / share) * 100).round().clamp(0, 100) : 0,

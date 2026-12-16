@@ -1,4 +1,4 @@
-# LoanOwner — Gamified Debt & Savings Tracker
+# LoanOwner — Gamified Debt & Savings Tracker (`v0.1.0`)
 
 Turn everyday loans and savings goals into ownable, living pixel-art lands (**Farm**, **House**, **Hotel**, and **Savings Orchard**) that evolve across 4 development stages (**Poor → Developing → Growing → Done**) as you log payments and build payoff streaks with co-owners.
 
@@ -10,6 +10,12 @@ LoanOwner/
 └── backend/   # Cloudflare Workers + Hono + D1 SQLite API
 ```
 
+## Official `v0.1.0` Release Highlights
+
+- **Clean Production Start (Zero Sample Data):** New accounts open at World Level 1 (`0 XP`, `0 Lands`, `0 Payments`, `0 Notifications`) with onboarding quests and the World Upgrades catalog ready to unlock as you log real payments.
+- **Optimized Pixel-Art Lands & Anchored Caretakers:** Tightly cropped, halo-cleaned island and caretaker sprites with pixel-art caretakers positioned directly on each isometric land plot.
+- **Stitch Pixel-Art Brand Logo:** Official pixel-art logo applied consistently across Sign In/Sign Up, top bars, navigation rail, web favicon/PWA icons, and Android launcher icons.
+
 ## Quick Start
 
 ### 1. Cloudflare Workers + D1 Backend (`backend/`)
@@ -18,7 +24,6 @@ LoanOwner/
 cd backend
 npm install
 npm run db:migrate:local
-npm run db:seed:local
 npm run dev
 ```
 
@@ -46,7 +51,7 @@ npm run deploy
 ```bash
 cd app
 flutter pub get
-# Run on Web (defaults to local demo mode if backend isn't running, or pass API URL):
+# Point to your local or deployed Cloudflare Worker API:
 flutter run -d chrome --dart-define=API_BASE_URL=http://127.0.0.1:8787
 ```
 
@@ -54,16 +59,16 @@ Run static analysis, tests, and web build:
 
 ```bash
 cd app
-dart analyze
+dart analyze --fatal-infos
 flutter test
 flutter build web
 ```
 
 ## Screens Implemented (Mobile & Web Responsive)
 
-1. **Sign In** & **Sign Up** (email/password auth + quick demo entry)
-2. **Land Map Overview** (active loan/savings/milestone KPIs, category tabs, structure filters, animated floating pixel-art plots, development stage previewer, quick Add Payment modal)
-3. **Create Land (Claim New Land)** (3-step wizard with loan presets, custom loan, structure picker, SLoan product itemizer, co-owner share splitter, and live preview)
+1. **Sign In** & **Sign Up** (email/password auth with Stitch pixel-art brand mark and onboarding showcase)
+2. **Land Map Overview** (active loan/savings/milestone KPIs, category tabs, structure filters, animated floating pixel-art plots with anchored caretakers, development stage previewer, quick Add Payment modal)
+3. **Create Land (Claim New Land)** (3-step wizard with quick presets, custom loan, structure picker, product itemizer, co-owner share splitter, and live preview)
 4. **Land Detail** (stage progression, inline payment logger, co-owner contribution bars, payment history)
 5. **Land Owners** (caretaker metrics, invite co-owner/saver, caretaker cards with role progress)
 6. **Payoff Quests** (World Level & XP bar, streak tracker, All/Active/Claimed filters, interactive XP claiming)

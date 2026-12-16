@@ -7,8 +7,8 @@ class LoanOwnerController extends ChangeNotifier {
   LoanOwnerController({
     CloudflareApiClient? apiClient,
     DemoWorldStore? demoStore,
-    bool startAuthenticated = true,
-  })  : _api = apiClient ??
+    bool startAuthenticated = false,
+  }) : _api = apiClient ??
             CloudflareApiClient(
               baseUrl: const String.fromEnvironment('API_BASE_URL', defaultValue: ''),
             ),
@@ -117,17 +117,16 @@ class LoanOwnerController extends ChangeNotifier {
         await refreshAll();
         return true;
       }
-      _demo.reset(email: email);
+      final localName = email.contains('@')
+          ? email.split('@').first.replaceAll('.', ' ')
+          : 'Loan Owner';
+      _demo.reset(fullName: localName, email: email);
       _syncFromDemo();
       _isAuthenticated = true;
       return true;
     } catch (e) {
-      if (_api.isConfigured) {
-        _errorMessage = e is ApiException ? e.message : 'Unable to sign in right now.';
-        return false;
-      }
-      _isAuthenticated = true;
-      return true;
+      _errorMessage = e is ApiException ? e.message : 'Unable to sign in right now.';
+      return false;
     } finally {
       _isLoading = false;
       notifyListeners();
@@ -158,33 +157,6 @@ class LoanOwnerController extends ChangeNotifier {
     } catch (e) {
       _errorMessage = e is ApiException ? e.message : 'Unable to create account.';
       return false;
-    } finally {
-      _isLoading = false;
-      notifyListeners();
-    }
-  }
-
-  Future<void> signInDemo() async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
-    try {
-      if (_api.isConfigured) {
-        try {
-          final (_, user) = await _api.signInDemo();
-          _user = user;
-          _usingLiveApi = true;
-          _isAuthenticated = true;
-          await refreshAll();
-          return;
-        } catch (_) {
-          // Graceful fallback to local demo mode if backend is offline
-          _usingLiveApi = false;
-        }
-      }
-      _demo.reset();
-      _syncFromDemo();
-      _isAuthenticated = true;
     } finally {
       _isLoading = false;
       notifyListeners();

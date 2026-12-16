@@ -12,7 +12,7 @@ const createLandSchema = z.object({
   totalAmount: z.number().int().positive('Total amount must be greater than 0'),
   monthlyDue: z.number().int().nonnegative().optional(),
   interestRate: z.number().min(0).max(100).default(0),
-  dueDate: z.string().trim().min(4).default('2026-12-28'),
+  dueDate: z.string().trim().min(4).optional(),
   products: z
     .array(
       z.object({
@@ -289,6 +289,8 @@ landRoutes.post('/', async (c) => {
         : data.category;
 
   const monthlyDue = data.monthlyDue ?? Math.max(500, Math.round(data.totalAmount / 6));
+  const defaultDue = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const dueDate = data.dueDate ?? defaultDue;
 
   const statements: D1PreparedStatement[] = [
     c.env.DB.prepare(
@@ -304,7 +306,7 @@ landRoutes.post('/', async (c) => {
       data.totalAmount,
       monthlyDue,
       data.interestRate,
-      data.dueDate,
+      dueDate,
       now,
       now
     ),
@@ -346,6 +348,18 @@ landRoutes.post('/', async (c) => {
   }
 
   await c.env.DB.batch(statements);
+
+  // Advance any active 'lands' onboarding quest
+  await c.env.DB.prepare(
+    `UPDATE quests
+     SET current_progress = MIN(target_progress, current_progress + 1),
+         status = CASE WHEN current_progress + 1 >= target_progress THEN 'ready' ELSE 'active' END,
+         due_label = CASE WHEN current_progress + 1 >= target_progress THEN 'Ready to claim' ELSE due_label END,
+         action_label = CASE WHEN current_progress + 1 >= target_progress THEN 'Claim XP' ELSE action_label END
+     WHERE user_id = ? AND progress_unit = 'lands' AND status = 'active'`
+  )
+    .bind(userId)
+    .run();
 
   const lands = await loadEnrichedLands(c.env.DB, userId);
   const created = lands.find((l) => l.id === landId);

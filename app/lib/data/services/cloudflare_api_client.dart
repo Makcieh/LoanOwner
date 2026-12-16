@@ -83,14 +83,6 @@ class CloudflareApiClient {
     return (authToken, UserProfile.fromJson(data['user'] as Map<String, dynamic>));
   }
 
-  Future<(String, UserProfile)> signInDemo() async {
-    final res = await _client.post(_uri('/api/auth/demo'), headers: _headers());
-    final data = _decodeResponse(res);
-    final authToken = data['token'] as String;
-    token = authToken;
-    return (authToken, UserProfile.fromJson(data['user'] as Map<String, dynamic>));
-  }
-
   Future<UserProfile> fetchMe() async {
     final res = await _client.get(_uri('/api/auth/me'), headers: _headers());
     final data = _decodeResponse(res);

@@ -43,7 +43,8 @@ class _NotificationsViewState extends State<NotificationsView> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isDesktop = constraints.maxWidth >= kDesktopBreakpoint;
+        final isDesktop = isDesktopShell(context);
+        final useSidePanel = constraints.maxWidth >= 780;
         return Column(
           children: [
             _NotificationsHeader(
@@ -60,7 +61,7 @@ class _NotificationsViewState extends State<NotificationsView> {
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1200),
-                    child: isDesktop
+                    child: useSidePanel
                         ? Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -134,8 +135,11 @@ class _NotificationsViewState extends State<NotificationsView> {
           const OrchardCard(
             child: Center(
               child: Padding(
-                padding: EdgeInsets.symmetric(vertical: 24),
-                child: Text('No updates in this category right now.'),
+                padding: EdgeInsets.symmetric(vertical: 28, horizontal: 12),
+                child: Text(
+                  "You're all caught up! Payment reminders and stage milestones will appear here.",
+                  textAlign: TextAlign.center,
+                ),
               ),
             ),
           )

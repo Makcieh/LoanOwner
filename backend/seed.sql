@@ -1,4 +1,3 @@
--- Optional static SQL seed helper.
--- The API also exposes POST /api/auth/demo which creates the seeded demo account
--- (maya@loanowner.app / password123) on demand with PBKDF2-hashed credentials.
-SELECT 'Use POST /api/auth/demo to initialize the demo LoanOwner world' AS info;
+-- LoanOwner v0.1 starts cleanly with no sample data.
+-- New user worlds are initialized automatically on POST /api/auth/signup.
+SELECT 'LoanOwner v0.1 database ready' AS status;

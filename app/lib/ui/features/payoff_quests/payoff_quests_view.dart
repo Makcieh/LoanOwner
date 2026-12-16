@@ -45,7 +45,8 @@ class _PayoffQuestsViewState extends State<PayoffQuestsView> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isDesktop = constraints.maxWidth >= kDesktopBreakpoint;
+        final isDesktop = isDesktopShell(context);
+        final useWideLayout = constraints.maxWidth >= 720;
         final cs = Theme.of(context).colorScheme;
         final tt = Theme.of(context).textTheme;
         final xpLeft = (user.nextLevelXp - user.xp).clamp(0, user.nextLevelXp);
@@ -69,7 +70,7 @@ class _PayoffQuestsViewState extends State<PayoffQuestsView> {
                         OrchardCard(
                           backgroundColor: cs.surfaceContainerLow,
                           padding: const EdgeInsets.all(20),
-                          child: isDesktop
+                          child: useWideLayout
                               ? Row(
                                   children: [
                                     Expanded(
@@ -96,7 +97,7 @@ class _PayoffQuestsViewState extends State<PayoffQuestsView> {
                                           ),
                                           const SizedBox(height: 8),
                                           Text(
-                                            '${formatNumber(xpLeft)} XP to Level ${user.worldLevel + 1} · Unlocks Windmill decoration',
+                                            '${formatNumber(xpLeft)} XP to Level ${user.worldLevel + 1}',
                                             style: tt.bodySmall,
                                           ),
                                         ],
@@ -183,9 +184,9 @@ class _PayoffQuestsViewState extends State<PayoffQuestsView> {
                                         Column(
                                           crossAxisAlignment: CrossAxisAlignment.start,
                                           children: [
-                                            Text('Weekly bonus', style: tt.bodySmall),
+                                            Text('To next level', style: tt.bodySmall),
                                             Text(
-                                              '+120 XP earned',
+                                              '${formatNumber(xpLeft)} XP left',
                                               style: LoanOwnerTheme.monoSm(context, color: cs.secondary),
                                             ),
                                           ],
@@ -195,9 +196,9 @@ class _PayoffQuestsViewState extends State<PayoffQuestsView> {
                                           child: Column(
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
-                                              Text('Next unlock', style: tt.bodySmall),
+                                              Text('World shop', style: tt.bodySmall),
                                               Text(
-                                                'Lvl ${user.worldLevel + 1} · Windmill →',
+                                                'View Upgrades →',
                                                 style: tt.labelMedium?.copyWith(color: cs.primary),
                                               ),
                                             ],
@@ -248,7 +249,7 @@ class _PayoffQuestsViewState extends State<PayoffQuestsView> {
                         const SizedBox(height: 16),
 
                         // Quest Cards
-                        if (isDesktop)
+                        if (useWideLayout)
                           GridView.builder(
                             shrinkWrap: true,
                             physics: const NeverScrollableScrollPhysics(),
@@ -257,7 +258,7 @@ class _PayoffQuestsViewState extends State<PayoffQuestsView> {
                               crossAxisCount: 2,
                               mainAxisSpacing: 16,
                               crossAxisSpacing: 16,
-                              mainAxisExtent: 196,
+                              mainAxisExtent: 224,
                             ),
                             itemBuilder: (context, index) => _QuestCard(
                               quest: filtered[index],
@@ -307,15 +308,7 @@ class _QuestsHeader extends StatelessWidget {
       child: Row(
         children: [
           if (!isDesktop) ...[
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: cs.primary,
-                borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-              ),
-              child: Icon(Icons.landscape, color: cs.onPrimary, size: 20),
-            ),
+            const LoanOwnerLogo(size: 36, borderRadius: 10),
             const SizedBox(width: 10),
           ],
           Expanded(

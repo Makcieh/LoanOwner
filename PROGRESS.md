@@ -1,7 +1,8 @@
 # LoanOwner Gamified Debt Tracker — Build Progress
 
 STATUS: COMPLETE
-LAST_UPDATED: 2026-12-14T15:11:30Z
+LAST_UPDATED: 2026-12-16T13:15:00Z
+VERSION: 0.1.0
 STITCH_PROJECT: projects/10755134269993566124
 REPOSITORY: https://github.com/Makcieh/LoanOwner.git
 
@@ -60,3 +61,10 @@ REPOSITORY: https://github.com/Makcieh/LoanOwner.git
 - [x] Run `dart analyze`, `flutter test`, and `flutter build web` — fix all warnings/errors
 - [x] Run backend `npm run typecheck` and `npm test` — confirm all green
 - [x] Mark `STATUS: COMPLETE`, remove `.build.lock`, commit and push final state to `origin`
+
+### Phase 6: Official `v0.1.0` Release Polish
+- [x] Optimize all 10 pixel-art land sprites and 4 caretaker sprites (tight crop, dark-mode halo/speck cleanup, crisp nearest-neighbor sizing)
+- [x] Position pixel-art caretakers directly ON each isometric land plot with normalized coordinates, ground shadows, and work sparkles
+- [x] Replace all app, web favicon/PWA, and Android launcher logos with the Google Stitch Sign In pixel-art logo (`loanowner_logo.png`)
+- [x] Fix medium-desktop (`900-1160px`) duplicate header chrome via `isDesktopShell(context)`
+- [x] Clear all sample/demo data across `backend/` and `app/` so official `v0.1.0` launches clean at `/sign-in` with empty state onboarding

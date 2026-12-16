@@ -79,14 +79,14 @@ class UserProfile {
 
   factory UserProfile.fromJson(Map<String, dynamic> json) {
     return UserProfile(
-      id: json['id'] as String? ?? 'demo-user',
-      fullName: json['fullName'] as String? ?? 'Maya Santos',
-      initials: json['initials'] as String? ?? 'YN',
-      email: json['email'] as String? ?? 'maya@loanowner.app',
-      xp: (json['xp'] as num?)?.toInt() ?? 1280,
-      worldLevel: (json['worldLevel'] as num?)?.toInt() ?? 12,
-      nextLevelXp: (json['nextLevelXp'] as num?)?.toInt() ?? 2000,
-      streakDays: (json['streakDays'] as num?)?.toInt() ?? 14,
+      id: json['id'] as String? ?? '',
+      fullName: json['fullName'] as String? ?? 'LoanOwner',
+      initials: json['initials'] as String? ?? 'LO',
+      email: json['email'] as String? ?? '',
+      xp: (json['xp'] as num?)?.toInt() ?? 0,
+      worldLevel: (json['worldLevel'] as num?)?.toInt() ?? 1,
+      nextLevelXp: (json['nextLevelXp'] as num?)?.toInt() ?? 500,
+      streakDays: (json['streakDays'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -325,8 +325,8 @@ class LandPlot {
       remainingAmount: (json['remainingAmount'] as num?)?.toInt() ?? (total - paid).clamp(0, total),
       monthlyDue: (json['monthlyDue'] as num?)?.toInt() ?? 0,
       interestRate: (json['interestRate'] as num?)?.toDouble() ?? 0,
-      dueDate: json['dueDate'] as String? ?? '2026-12-20',
-      dueDateLabel: json['dueDateLabel'] as String? ?? 'Dec 20',
+      dueDate: json['dueDate'] as String? ?? '',
+      dueDateLabel: json['dueDateLabel'] as String? ?? '',
       stage: (json['stage'] as num?)?.toInt() ?? computed.stage,
       stageLabel: json['stageLabel'] as String? ?? computed.label,
       progressPercent: (json['progressPercent'] as num?)?.toInt() ?? computed.percent,

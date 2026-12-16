@@ -13,8 +13,8 @@ class SignInView extends StatefulWidget {
 }
 
 class _SignInViewState extends State<SignInView> {
-  final _emailController = TextEditingController(text: 'maya@loanowner.app');
-  final _passwordController = TextEditingController(text: 'password123');
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
   bool _obscurePassword = true;
 
   @override
@@ -25,22 +25,30 @@ class _SignInViewState extends State<SignInView> {
   }
 
   Future<void> _submit() async {
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    if (!email.contains('@') || password.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter your email address and password.'),
+        ),
+      );
+      return;
+    }
     final controller = LoanOwnerScope.of(context);
-    final ok = await controller.signIn(
-      email: _emailController.text.trim(),
-      password: _passwordController.text,
-    );
+    final ok = await controller.signIn(email: email, password: password);
     if (!mounted) return;
     if (ok) {
       context.go('/');
     }
   }
 
-  Future<void> _continueDemo() async {
-    final controller = LoanOwnerScope.of(context);
-    await controller.signInDemo();
-    if (!mounted) return;
-    context.go('/');
+  void _showProviderNotice(String provider) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$provider sign-in will be enabled in an upcoming release. Use email & password for v0.1.'),
+      ),
+    );
   }
 
   @override
@@ -130,7 +138,7 @@ class _SignInViewState extends State<SignInView> {
             controller: _emailController,
             keyboardType: TextInputType.emailAddress,
             decoration: const InputDecoration(
-              hintText: 'maya@loanowner.app',
+              hintText: 'you@example.com',
               prefixIcon: Icon(Icons.mail_outline, size: 20),
             ),
           ),
@@ -146,7 +154,7 @@ class _SignInViewState extends State<SignInView> {
                 onPressed: () {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
-                      content: Text('Use maya@loanowner.app / password123 for demo sign-in.'),
+                      content: Text('Contact support or create a new account to reset your password.'),
                     ),
                   );
                 },
@@ -200,7 +208,7 @@ class _SignInViewState extends State<SignInView> {
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: controller.isLoading ? null : _continueDemo,
+                  onPressed: controller.isLoading ? null : () => _showProviderNotice('Google'),
                   icon: const Icon(Icons.mail_outline, size: 18),
                   label: const Text('Google'),
                 ),
@@ -208,7 +216,7 @@ class _SignInViewState extends State<SignInView> {
               const SizedBox(width: 12),
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: controller.isLoading ? null : _continueDemo,
+                  onPressed: controller.isLoading ? null : () => _showProviderNotice('Passkey'),
                   icon: const Icon(Icons.key_outlined, size: 18),
                   label: const Text('Passkey'),
                 ),
@@ -249,21 +257,7 @@ class _AuthBrandHeader extends StatelessWidget {
     final tt = Theme.of(context).textTheme;
     return Column(
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
-          child: Image.asset(
-            'assets/images/loanowner_logo.jpg',
-            width: 84,
-            height: 84,
-            fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => Container(
-              width: 84,
-              height: 84,
-              color: cs.primary,
-              child: Icon(Icons.landscape, color: cs.onPrimary, size: 40),
-            ),
-          ),
-        ),
+        const LoanOwnerLogo(size: 84, borderRadius: 20),
         const SizedBox(height: 12),
         Text('LoanOwner', style: tt.headlineLarge),
         const SizedBox(height: 4),
@@ -298,21 +292,7 @@ class _SignInShowcasePane extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(14),
-                      child: Image.asset(
-                        'assets/images/loanowner_logo.jpg',
-                        width: 56,
-                        height: 56,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => Container(
-                          width: 56,
-                          height: 56,
-                          color: cs.primary,
-                          child: Icon(Icons.landscape, color: cs.onPrimary),
-                        ),
-                      ),
-                    ),
+                    const LoanOwnerLogo(size: 56, borderRadius: 14),
                     const SizedBox(width: 14),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -341,8 +321,8 @@ class _SignInShowcasePane extends StatelessWidget {
                   children: [
                     Expanded(
                       child: _ShowcaseMiniPlot(
-                        title: 'SLoan Farm',
-                        subtitle: '68% Paid · Lvl 4',
+                        title: 'Farm Plot',
+                        subtitle: 'Quick & E-Wallet Loans',
                         asset: 'assets/images/land_farm_stage3.png',
                         accentColor: cs.primary,
                       ),
@@ -351,7 +331,7 @@ class _SignInShowcasePane extends StatelessWidget {
                     Expanded(
                       child: _ShowcaseMiniPlot(
                         title: 'Savings Orchard',
-                        subtitle: '80% Saved · Lvl 5',
+                        subtitle: 'Goal & Group Savings',
                         asset: 'assets/images/land_orchard_stage3.png',
                         accentColor: cs.secondary,
                       ),

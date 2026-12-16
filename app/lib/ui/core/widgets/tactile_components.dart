@@ -2,6 +2,42 @@ import 'package:flutter/material.dart';
 import '../../../domain/models/models.dart';
 import '../theme/loanowner_theme.dart';
 
+/// Official LoanOwner pixel-art logo from the Stitch Sign In design.
+class LoanOwnerLogo extends StatelessWidget {
+  const LoanOwnerLogo({
+    super.key,
+    this.size = 40,
+    this.borderRadius = 10,
+  });
+
+  final double size;
+  final double borderRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(borderRadius),
+      child: Image.asset(
+        'assets/images/loanowner_logo.png',
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, _, _) => Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: cs.primary,
+            borderRadius: BorderRadius.circular(borderRadius),
+          ),
+          child: Icon(Icons.landscape, color: cs.onPrimary, size: size * 0.55),
+        ),
+      ),
+    );
+  }
+}
+
 class OrchardCard extends StatelessWidget {
   const OrchardCard({
     super.key,

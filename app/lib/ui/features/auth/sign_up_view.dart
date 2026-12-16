@@ -47,11 +47,12 @@ class _SignUpViewState extends State<SignUpView> {
     }
   }
 
-  Future<void> _continueDemo() async {
-    final controller = LoanOwnerScope.of(context);
-    await controller.signInDemo();
-    if (!mounted) return;
-    context.go('/');
+  void _showProviderNotice(String provider) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$provider sign-up will be enabled in an upcoming release. Create an account with email & password for v0.1.'),
+      ),
+    );
   }
 
   @override
@@ -88,16 +89,7 @@ class _SignUpViewState extends State<SignUpView> {
                   constraints: const BoxConstraints(maxWidth: 440),
                   child: Column(
                     children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
-                        child: Image.asset(
-                          'assets/images/loanowner_logo.jpg',
-                          width: 80,
-                          height: 80,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => const Icon(Icons.landscape, size: 54),
-                        ),
-                      ),
+                      const LoanOwnerLogo(size: 80, borderRadius: 20),
                       const SizedBox(height: 10),
                       Text('LoanOwner', style: Theme.of(context).textTheme.headlineLarge),
                       const SizedBox(height: 4),
@@ -160,7 +152,7 @@ class _SignUpViewState extends State<SignUpView> {
             controller: _nameController,
             textCapitalization: TextCapitalization.words,
             decoration: const InputDecoration(
-              hintText: 'Maya Santos',
+              hintText: 'Your full name',
               prefixIcon: Icon(Icons.person_outline, size: 20),
             ),
           ),
@@ -171,7 +163,7 @@ class _SignUpViewState extends State<SignUpView> {
             controller: _emailController,
             keyboardType: TextInputType.emailAddress,
             decoration: const InputDecoration(
-              hintText: 'maya@loanowner.app',
+              hintText: 'you@example.com',
               prefixIcon: Icon(Icons.mail_outline, size: 20),
             ),
           ),
@@ -233,7 +225,7 @@ class _SignUpViewState extends State<SignUpView> {
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: controller.isLoading ? null : _continueDemo,
+                  onPressed: controller.isLoading ? null : () => _showProviderNotice('Google'),
                   icon: const Icon(Icons.mail_outline, size: 18),
                   label: const Text('Google'),
                 ),
@@ -241,7 +233,7 @@ class _SignUpViewState extends State<SignUpView> {
               const SizedBox(width: 12),
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: controller.isLoading ? null : _continueDemo,
+                  onPressed: controller.isLoading ? null : () => _showProviderNotice('Passkey'),
                   icon: const Icon(Icons.key_outlined, size: 18),
                   label: const Text('Passkey'),
                 ),
@@ -294,21 +286,7 @@ class _SignUpShowcasePane extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(14),
-                      child: Image.asset(
-                        'assets/images/loanowner_logo.jpg',
-                        width: 56,
-                        height: 56,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => Container(
-                          width: 56,
-                          height: 56,
-                          color: cs.primary,
-                          child: Icon(Icons.landscape, color: cs.onPrimary),
-                        ),
-                      ),
-                    ),
+                    const LoanOwnerLogo(size: 56, borderRadius: 14),
                     const SizedBox(width: 14),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -351,7 +329,7 @@ class _SignUpShowcasePane extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(height: 8),
-                            Text('BPI House', style: tt.titleMedium),
+                            Text('House Plot', style: tt.titleMedium),
                             Text('Co-Owner Ready', style: tt.labelMedium?.copyWith(color: cs.tertiary)),
                           ],
                         ),
@@ -374,7 +352,7 @@ class _SignUpShowcasePane extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(height: 8),
-                            Text('GLoan Hotel', style: tt.titleMedium),
+                            Text('Hotel Plot', style: tt.titleMedium),
                             Text('Quest Streaks', style: tt.labelMedium?.copyWith(color: cs.primary)),
                           ],
                         ),

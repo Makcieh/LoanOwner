@@ -32,10 +32,17 @@ insightRoutes.get('/', async (c) => {
       }>(),
   ]);
 
-  const currentYear = 2026;
-  const currentMonth = 12;
-  const currentPrefix = '2026-12';
-  const prevPrefix = '2026-11';
+  const now = new Date();
+  const currentYear = now.getUTCFullYear();
+  const currentMonth = now.getUTCMonth() + 1;
+  const currentPrefix = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
+  const prevDate = new Date(Date.UTC(currentYear, currentMonth - 2, 1));
+  const prevPrefix = `${prevDate.getUTCFullYear()}-${String(prevDate.getUTCMonth() + 1).padStart(2, '0')}`;
+  const fullMonths = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  const periodLabel = `${fullMonths[currentMonth - 1]} ${currentYear}`;
 
   let paidInCurrentMonth = 0;
   let paidInstallmentsCount = 0;
@@ -97,24 +104,32 @@ insightRoutes.get('/', async (c) => {
 
   const currentMonthTotal = paidInCurrentMonth + savedInCurrentMonth;
   const paceDeltaPercent =
-    totalInPrevMonth > 0 ? Math.round(((currentMonthTotal - totalInPrevMonth) / totalInPrevMonth) * 100) : 18;
+    totalInPrevMonth > 0
+      ? Math.round(((currentMonthTotal - totalInPrevMonth) / totalInPrevMonth) * 100)
+      : 0;
 
   const remainingDebt = lands
     .filter((l) => l.category !== 'savings')
     .reduce((sum, l) => sum + l.remainingAmount, 0);
 
-  const monthlyPace = Math.max(1, currentMonthTotal || paidInCurrentMonth || 15000);
-  const monthsRemaining = remainingDebt > 0 ? Math.ceil(remainingDebt / monthlyPace) : 0;
-  const debtFreeDate = new Date(Date.UTC(currentYear, currentMonth - 1 + monthsRemaining, 1));
-  const projectedDebtFreeLabel =
-    remainingDebt === 0
-      ? 'Debt-Free!'
-      : `${MONTH_LABELS[debtFreeDate.getUTCMonth()]} ${debtFreeDate.getUTCFullYear()}`;
+  const monthlyPace = currentMonthTotal;
+  let projectedDebtFreeLabel = 'No active loans';
+  if (remainingDebt > 0) {
+    if (monthlyPace > 0) {
+      const monthsRemaining = Math.ceil(remainingDebt / monthlyPace);
+      const debtFreeDate = new Date(Date.UTC(currentYear, currentMonth - 1 + monthsRemaining, 1));
+      projectedDebtFreeLabel = `${MONTH_LABELS[debtFreeDate.getUTCMonth()]} ${debtFreeDate.getUTCFullYear()}`;
+    } else {
+      projectedDebtFreeLabel = 'Log a payment';
+    }
+  } else if (lands.some((l) => l.category !== 'savings')) {
+    projectedDebtFreeLabel = 'Debt-Free!';
+  }
 
   const contributionsByLand = [...landContributionMap.values()].sort((a, b) => b.amount - a.amount);
 
   return c.json({
-    periodLabel: 'December 2026',
+    periodLabel,
     paidInMonth: paidInCurrentMonth,
     paidInstallmentsCount,
     savedInMonth: savedInCurrentMonth,

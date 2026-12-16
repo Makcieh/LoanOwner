@@ -75,7 +75,8 @@ class _LandDetailViewState extends State<LandDetailView> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isDesktop = constraints.maxWidth >= kDesktopBreakpoint;
+        final isDesktop = isDesktopShell(context);
+        final useTwoColumn = constraints.maxWidth >= 780;
         return Column(
           children: [
             _LandDetailHeader(land: land, isDesktop: isDesktop),
@@ -88,7 +89,7 @@ class _LandDetailViewState extends State<LandDetailView> {
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1200),
-                    child: isDesktop
+                    child: useTwoColumn
                         ? Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [

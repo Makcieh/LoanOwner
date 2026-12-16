@@ -35,64 +35,67 @@ void main() {
     });
   });
 
-  group('DemoWorldStore full gamified workflow', () {
-    test('creates land, logs payment with stage evolution, claims quest, unlocks upgrade', () {
+  group('Clean v0.1 world workflow (zero sample data)', () {
+    test('starts empty at Level 1 and evolves through real user actions', () {
       final store = DemoWorldStore();
-      expect(store.lands.length, 4);
-      expect(store.user.worldLevel, 12);
-      expect(store.user.xp, 1280);
+      expect(store.lands, isEmpty);
+      expect(store.payments, isEmpty);
+      expect(store.notifications, isEmpty);
+      expect(store.caretakers.length, 1);
+      expect(store.user.worldLevel, 1);
+      expect(store.user.xp, 0);
+      expect(store.user.streakDays, 0);
 
-      // Log ₱2,400 on SLoan -> Stage 1 Poor -> Stage 2 Developing + +240 XP + quest ready
-      final (updatedSloan, xpEarned, upgraded) = store.logPayment(
-        landId: 'land_sloan',
-        amount: 2400,
-        method: 'GCash',
-        referenceNote: 'GCash Ref #904821',
+      // 1. Create a real land -> advances Claim Your First Land quest to ready
+      final farm = store.createLand(
+        name: 'My Farm Loan',
+        purpose: 'Equipment',
+        category: 'my_lands',
+        structureType: 'farm',
+        totalAmount: 10000,
+        dueDate: '2026-12-28',
+        products: const [LandProduct(id: 'p1', name: 'Tools', amount: 10000)],
+        owners: const [],
       );
-      expect(updatedSloan.paidAmount, 2400);
-      expect(updatedSloan.stage, 2);
-      expect(updatedSloan.stageLabel, 'Developing');
-      expect(xpEarned, 240);
+      expect(store.lands.length, 1);
+      expect(farm.stage, 1);
+      expect(store.quests.firstWhere((q) => q.id == 'q_first_land').status, 'ready');
+
+      // 2. Log ₱4,000 payment -> Stage 1 -> Stage 2 + +400 XP + milestone notification
+      final (updated, xpEarned, upgraded) = store.logPayment(
+        landId: farm.id,
+        amount: 4000,
+        method: 'GCash',
+        referenceNote: 'Ref #1001',
+      );
+      expect(updated.paidAmount, 4000);
+      expect(updated.stage, 2);
+      expect(updated.stageLabel, 'Developing');
+      expect(xpEarned, 400);
       expect(upgraded, isTrue);
-      expect(store.user.xp, 1520);
+      expect(store.user.xp, 400);
+      expect(store.notifications.length, 1);
 
-      // Plant SLoan Seeds quest should now be ready
-      final seedQuest = store.quests.firstWhere((q) => q.id == 'q_3');
-      expect(seedQuest.status, 'ready');
+      // 3. Claim quest (+150 XP -> 550 XP -> Level 2)
+      final questXp = store.claimQuest('q_first_land');
+      expect(questXp, 150);
+      expect(store.user.xp, 550);
+      expect(store.user.worldLevel, 2);
 
-      // Claim Co-Owner Sync (+200 XP)
-      final questXp = store.claimQuest('q_1');
-      expect(questXp, 200);
-      expect(store.user.xp, 1720);
-
-      // Unlock & equip Master Builder (400 XP)
-      final unlocked = store.unlockUpgrade('upg_builder');
-      expect(unlocked, isTrue);
-      expect(store.user.xp, 1320);
+      // 4. Unlock & equip Master Builder (400 XP)
+      expect(store.unlockUpgrade('upg_builder'), isTrue);
+      expect(store.user.xp, 150);
       store.equipUpgrade('upg_builder');
       expect(
         store.caretakerUpgrades.firstWhere((u) => u.id == 'upg_builder').equipped,
         isTrue,
       );
 
-      // Invite caretaker & create land
+      // 5. Invite caretaker & mark notifications read
       final liza = store.inviteCaretaker('Liza Cruz', roleTitle: 'Co-borrower');
       expect(liza.initials, 'LC');
+      expect(store.caretakers.length, 2);
 
-      final newPlot = store.createLand(
-        name: 'BPI House',
-        purpose: 'Home Repair',
-        category: 'shared',
-        structureType: 'house',
-        totalAmount: 30000,
-        dueDate: '2026-12-28',
-        products: const [LandProduct(id: 'p1', name: 'Roof Tiles', amount: 30000)],
-        owners: const [],
-      );
-      expect(newPlot.name, 'BPI House');
-      expect(store.lands.length, 5);
-
-      // Mark notifications read
       store.markAllNotificationsRead();
       expect(store.notifications.where((n) => !n.isRead), isEmpty);
     });

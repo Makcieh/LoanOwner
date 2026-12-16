@@ -17,8 +17,10 @@ class MonthlyInsightsView extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isDesktop = constraints.maxWidth >= kDesktopBreakpoint;
+        final isDesktop = isDesktopShell(context);
+        final useWide = constraints.maxWidth >= 740;
         final cs = Theme.of(context).colorScheme;
+        final monthShort = insights.periodLabel.split(' ').first;
 
         return Column(
           children: [
@@ -39,12 +41,12 @@ class MonthlyInsightsView extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (isDesktop)
+                        if (useWide)
                           Row(
                             children: [
                               Expanded(
                                 child: MetricSummaryCard(
-                                  label: 'Paid in December',
+                                  label: 'Paid in $monthShort',
                                   value: formatPeso(insights.paidInMonth),
                                   valueColor: cs.primary,
                                   subtitle: 'Across ${insights.paidInstallmentsCount} installments',
@@ -53,10 +55,12 @@ class MonthlyInsightsView extends StatelessWidget {
                               const SizedBox(width: 16),
                               Expanded(
                                 child: MetricSummaryCard(
-                                  label: 'Saved in December',
+                                  label: 'Saved in $monthShort',
                                   value: formatPeso(insights.savedInMonth),
                                   valueColor: cs.secondary,
-                                  subtitle: 'Emergency Orchard 100%',
+                                  subtitle: insights.savedInMonth > 0
+                                      ? 'Savings orchards growing'
+                                      : 'No savings deposits yet',
                                 ),
                               ),
                               const SizedBox(width: 16),
@@ -65,7 +69,9 @@ class MonthlyInsightsView extends StatelessWidget {
                                   label: 'Projected Debt-Free',
                                   value: insights.projectedDebtFreeLabel,
                                   valueColor: cs.tertiary,
-                                  subtitle: 'At current ${formatPeso(insights.monthlyPace)}/mo pace',
+                                  subtitle: insights.monthlyPace > 0
+                                      ? 'At current ${formatPeso(insights.monthlyPace)}/mo pace'
+                                      : 'Log a payment to project',
                                 ),
                               ),
                             ],
@@ -75,7 +81,7 @@ class MonthlyInsightsView extends StatelessWidget {
                             children: [
                               Expanded(
                                 child: MetricSummaryCard(
-                                  label: 'Paid in Dec',
+                                  label: 'Paid This Month',
                                   value: formatPeso(insights.paidInMonth),
                                   valueColor: cs.primary,
                                   subtitle: 'Across ${insights.paidInstallmentsCount} payments',
@@ -84,10 +90,12 @@ class MonthlyInsightsView extends StatelessWidget {
                               const SizedBox(width: 12),
                               Expanded(
                                 child: MetricSummaryCard(
-                                  label: 'Saved in Dec',
+                                  label: 'Saved This Month',
                                   value: formatPeso(insights.savedInMonth),
                                   valueColor: cs.secondary,
-                                  subtitle: 'Orchard goal hit',
+                                  subtitle: insights.savedInMonth > 0
+                                      ? 'Orchards growing'
+                                      : 'No deposits yet',
                                 ),
                               ),
                             ],
@@ -97,11 +105,13 @@ class MonthlyInsightsView extends StatelessWidget {
                             label: 'Projected Debt-Free',
                             value: insights.projectedDebtFreeLabel,
                             valueColor: cs.tertiary,
-                            subtitle: 'At current ${formatPeso(insights.monthlyPace)}/mo pace',
+                            subtitle: insights.monthlyPace > 0
+                                ? 'At current ${formatPeso(insights.monthlyPace)}/mo pace'
+                                : 'Log a payment to project',
                           ),
                         ],
                         const SizedBox(height: 20),
-                        if (isDesktop)
+                        if (useWide)
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -188,7 +198,7 @@ class _InsightsHeader extends StatelessWidget {
               borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
             ),
             child: Text(
-              isDesktop ? '$sign$paceDeltaPercent% vs November' : '$sign$paceDeltaPercent% pace',
+              isDesktop ? '$sign$paceDeltaPercent% vs last month' : '$sign$paceDeltaPercent% pace',
               style: LoanOwnerTheme.monoSm(context, color: cs.onSecondaryContainer),
             ),
           ),
@@ -226,7 +236,9 @@ class _SixMonthTrendCard extends StatelessWidget {
                 style: tt.titleLarge,
               ),
               Text(
-                isDesktop ? 'Jul–Dec 2026' : 'Jul–Dec',
+                trend.isEmpty
+                    ? 'Last 6 months'
+                    : '${trend.first.label}–${trend.last.label}',
                 style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               ),
             ],

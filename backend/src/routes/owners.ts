@@ -136,6 +136,17 @@ ownerRoutes.post('/', async (c) => {
     .bind(id, userId, name, initials, roleTitle, avatarKey, colorTone, now)
     .run();
 
+  await c.env.DB.prepare(
+    `UPDATE quests
+     SET current_progress = MIN(target_progress, current_progress + 1),
+         status = CASE WHEN current_progress + 1 >= target_progress THEN 'ready' ELSE 'active' END,
+         due_label = CASE WHEN current_progress + 1 >= target_progress THEN 'Ready to claim' ELSE due_label END,
+         action_label = CASE WHEN current_progress + 1 >= target_progress THEN 'Claim XP' ELSE action_label END
+     WHERE user_id = ? AND progress_unit = 'invites' AND status = 'active'`
+  )
+    .bind(userId)
+    .run();
+
   return c.json(
     {
       caretaker: {

@@ -1,6 +1,8 @@
 export type StructureType = 'farm' | 'house' | 'hotel' | 'orchard';
 export type LandCategory = 'my_lands' | 'shared' | 'savings';
 
+export const XP_PER_LEVEL = 500;
+
 export interface StageInfo {
   stage: 1 | 2 | 3 | 4;
   label: 'Poor' | 'Developing' | 'Growing' | 'Done';
@@ -30,9 +32,7 @@ export function computeStageInfo(paidAmount: number, totalAmount: number): Stage
     label = 'Poor';
   }
 
-  // Maps 0-100% progress to a friendly plot level (1 to 8)
   const level = Math.max(1, Math.min(8, Math.floor(percent / 14) + 1));
-
   return { stage, label, percent, level };
 }
 
@@ -47,12 +47,11 @@ export function computeWorldLevelAfterXp(currentLevel: number, currentXp: number
   nextLevelXp: number;
 } {
   const nextXp = Math.max(0, currentXp + deltaXp);
-  let level = currentLevel;
-  const threshold = 2000;
-  if (deltaXp > 0 && currentXp < threshold && nextXp >= threshold) {
-    level += Math.floor(nextXp / threshold);
-  }
-  const nextLevelXp = Math.max(threshold, (Math.floor(nextXp / threshold) + 1) * threshold);
+  const level =
+    deltaXp > 0
+      ? Math.max(currentLevel, Math.floor(nextXp / XP_PER_LEVEL) + 1)
+      : currentLevel;
+  const nextLevelXp = level * XP_PER_LEVEL;
   return { xp: nextXp, worldLevel: level, nextLevelXp };
 }
 

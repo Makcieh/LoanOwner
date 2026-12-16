@@ -18,7 +18,7 @@ class LogPaymentView extends StatefulWidget {
 }
 
 class _LogPaymentViewState extends State<LogPaymentView> {
-  final _amountController = TextEditingController(text: '2400');
+  final _amountController = TextEditingController();
   final _noteController = TextEditingController();
 
   String? _selectedLandId;
@@ -55,11 +55,51 @@ class _LogPaymentViewState extends State<LogPaymentView> {
         _selectedCaretakerId ?? (controller.caretakers.isNotEmpty ? controller.caretakers.first.id : null);
 
     if (selectedLand == null) {
-      return Center(
-        child: FilledButton(
-          onPressed: () => context.go('/create'),
-          child: const Text('Claim your first land to log payments'),
-        ),
+      final isDesktop = isDesktopShell(context);
+      return Column(
+        children: [
+          _LogPaymentHeader(isDesktop: isDesktop, projectedXp: 0),
+          Expanded(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: OrchardCard(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const FloatingLandIsland(
+                          structureType: 'farm',
+                          stage: 1,
+                          height: 140,
+                          showCaretakers: false,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'No lands planted yet',
+                          style: Theme.of(context).textTheme.headlineSmall,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Claim your first loan or savings land before logging payments.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: () => context.go('/create'),
+                          icon: const Icon(Icons.add_location_alt, size: 18),
+                          label: const Text('Claim New Land'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       );
     }
 
@@ -68,7 +108,8 @@ class _LogPaymentViewState extends State<LogPaymentView> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isDesktop = constraints.maxWidth >= kDesktopBreakpoint;
+        final isDesktop = isDesktopShell(context);
+        final useSidePreview = constraints.maxWidth >= 780;
         return Column(
           children: [
             _LogPaymentHeader(isDesktop: isDesktop, projectedXp: _projectedXp),
@@ -81,7 +122,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1200),
-                    child: isDesktop
+                    child: useSidePreview
                         ? Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -168,10 +209,12 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(land.name, style: tt.headlineSmall),
-                        const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
@@ -425,7 +468,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 keyboardType: TextInputType.number,
                 style: LoanOwnerTheme.monoMd(context),
                 onChanged: (_) => setState(() => _loggedSuccess = false),
-                decoration: const InputDecoration(prefixText: '₱ '),
+                decoration: const InputDecoration(prefixText: '₱ ', hintText: '2400'),
               ),
               const SizedBox(height: 10),
               Wrap(

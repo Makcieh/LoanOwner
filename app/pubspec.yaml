@@ -1,7 +1,7 @@
 name: loanowner
 description: "LoanOwner — Gamified Debt & Savings Tracker that turns loans into living, customizable lands."
 publish_to: 'none'
-version: 1.0.0+1
+version: 0.1.0+1
 
 environment:
   sdk: ^3.11.5

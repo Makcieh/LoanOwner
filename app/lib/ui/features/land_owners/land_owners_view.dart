@@ -47,7 +47,8 @@ class _LandOwnersViewState extends State<LandOwnersView> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isDesktop = constraints.maxWidth >= kDesktopBreakpoint;
+        final isDesktop = isDesktopShell(context);
+        final useTwoColumn = constraints.maxWidth >= 700;
         return Column(
           children: [
             _OwnersHeader(isDesktop: isDesktop),
@@ -63,7 +64,7 @@ class _LandOwnersViewState extends State<LandOwnersView> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (isDesktop)
+                        if (useTwoColumn)
                           Row(
                             children: [
                               Expanded(
@@ -157,7 +158,7 @@ class _LandOwnersViewState extends State<LandOwnersView> {
                         const SizedBox(height: 18),
 
                         // Caretaker Cards Grid / List
-                        if (isDesktop)
+                        if (useTwoColumn)
                           GridView.builder(
                             shrinkWrap: true,
                             physics: const NeverScrollableScrollPhysics(),
@@ -215,15 +216,7 @@ class _OwnersHeader extends StatelessWidget {
       child: Row(
         children: [
           if (!isDesktop) ...[
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: cs.primary,
-                borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-              ),
-              child: Icon(Icons.landscape, color: cs.onPrimary, size: 20),
-            ),
+            const LoanOwnerLogo(size: 36, borderRadius: 10),
             const SizedBox(width: 10),
           ],
           Expanded(
