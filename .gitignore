@@ -32,3 +32,7 @@ app/ios/.symlinks/
 app/macos/Pods/
 app/windows/flutter/ephemeral/
 app/linux/flutter/ephemeral/
+
+# Built Android APKs (upload to GitHub Releases / R2 rather than committing large binaries)
+releases/*.apk
+app/web/downloads/*.apk

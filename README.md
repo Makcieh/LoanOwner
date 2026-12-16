@@ -55,13 +55,17 @@ flutter pub get
 flutter run -d chrome --dart-define=API_BASE_URL=http://127.0.0.1:8787
 ```
 
-Run static analysis, tests, and web build:
+Run static analysis, tests, Android APK build, and web build:
 
 ```bash
 cd app
 dart analyze --fatal-infos
 flutter test
-flutter build web
+flutter build apk --release
+# Copy built APK for local web QR serving:
+#   copy build\app\outputs\flutter-apk\app-release.apk web\downloads\loanowner-v0.1.0.apk
+# Or point the Web QR code to a public GitHub Release / Cloudflare R2 URL:
+flutter build web --dart-define=APK_DOWNLOAD_URL=https://github.com/Makcieh/LoanOwner/releases/latest/download/loanowner-v0.1.0.apk
 ```
 
 ## Screens Implemented (Mobile & Web Responsive)

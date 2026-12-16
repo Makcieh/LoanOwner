@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../../data/repositories/loanowner_controller.dart';
 import '../../core/theme/loanowner_theme.dart';
+import '../../core/widgets/apk_download_qr.dart';
 import '../../core/widgets/app_shell.dart';
 import '../../core/widgets/tactile_components.dart';
 
@@ -88,6 +89,10 @@ class _SignInViewState extends State<SignInView> {
                       const _AuthBrandHeader(),
                       const SizedBox(height: 24),
                       _buildFormCard(context, isDesktop: false),
+                      if (ApkDownloadConfig.shouldShowWebQr) ...[
+                        const SizedBox(height: 16),
+                        const ApkDownloadQrCard(compact: true),
+                      ],
                     ],
                   ),
                 ),
@@ -338,6 +343,10 @@ class _SignInShowcasePane extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (ApkDownloadConfig.shouldShowWebQr) ...[
+                  const SizedBox(height: 18),
+                  const ApkDownloadQrCard(),
+                ],
               ],
             ),
           ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../../data/repositories/loanowner_controller.dart';
 import '../theme/loanowner_theme.dart';
+import 'apk_download_qr.dart';
 import 'tactile_components.dart';
 
 const double kDesktopBreakpoint = 900.0;
@@ -106,6 +107,14 @@ class AppShell extends StatelessWidget {
                       selected: selectedIndex == 3,
                       onTap: () => _onSelectMainTab(context, 3),
                     ),
+                    if (ApkDownloadConfig.shouldShowWebQr)
+                      _MobileNavItem(
+                        icon: Icons.qr_code_2,
+                        activeIcon: Icons.qr_code_2,
+                        label: 'APK',
+                        selected: false,
+                        onTap: () => showApkDownloadDialog(context),
+                      ),
                   ],
                 ),
               ),
@@ -353,6 +362,17 @@ class _WebNavigationRail extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 10),
+                if (ApkDownloadConfig.shouldShowWebQr) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () => showApkDownloadDialog(context),
+                      icon: const Icon(Icons.qr_code_2, size: 18),
+                      label: const Text('Get Android APK'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Row(
                   children: [
                     IconButton(

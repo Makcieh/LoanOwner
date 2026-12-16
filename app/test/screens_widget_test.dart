@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:loanowner/app.dart';
 import 'package:loanowner/data/repositories/loanowner_controller.dart';
 import 'package:loanowner/domain/models/models.dart';
+import 'package:loanowner/ui/core/widgets/apk_download_qr.dart';
 import 'package:loanowner/ui/core/widgets/floating_land_island.dart';
 import 'package:loanowner/ui/core/widgets/tactile_components.dart';
 
@@ -216,6 +217,29 @@ void main() {
       await tester.tap(find.text('Mark all read'));
       await tester.pumpAndSettle();
       expect(ctrl.unreadNotificationsCount, 0);
+    });
+
+    testWidgets('13. Web Android APK QR download card & modal render cleanly', (tester) async {
+      ApkDownloadConfig.forceShowForTest = true;
+      addTearDown(() => ApkDownloadConfig.forceShowForTest = false);
+
+      // Sign In Web shows inline QR card
+      await pumpRoute(tester, route: '/sign-in', viewport: webSize, authenticated: false);
+      expect(find.text('Get the Android App'), findsOneWidget);
+      expect(find.text('Download APK'), findsOneWidget);
+
+      // Desktop AppShell rail opens the large QR dialog
+      await pumpRoute(tester, route: '/', viewport: webSize, authenticated: true);
+      expect(find.text('Get Android APK'), findsOneWidget);
+      await tester.tap(find.text('Get Android APK'));
+      await tester.pumpAndSettle();
+      expect(find.text('Download Android APK'), findsOneWidget);
+      expect(find.text('Copy Link'), findsOneWidget);
+
+      // Switching to Custom / LAN IP shows editable URL field
+      await tester.tap(find.text('Custom / LAN IP'));
+      await tester.pumpAndSettle();
+      expect(find.text('APK URL (LAN IP or public URL)'), findsOneWidget);
     });
   });
 }
