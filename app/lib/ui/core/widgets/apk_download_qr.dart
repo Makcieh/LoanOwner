@@ -17,9 +17,9 @@ class ApkDownloadConfig {
   /// `flutter build web --dart-define=APK_DOWNLOAD_URL=https://...`
   static const String configuredUrl = String.fromEnvironment('APK_DOWNLOAD_URL');
 
-  /// Fallback public GitHub Release asset link.
-  static const String githubReleaseUrl =
-      'https://github.com/Makcieh/LoanOwner/releases/latest/download/$apkFileName';
+  /// Default public Google Drive share link for the Android APK.
+  static const String googleDriveUrl =
+      'https://drive.google.com/file/d/1vgUe-YTpFHx0_Ije3Qg189csgTl76Jnw/view?usp=sharing';
 
   /// Allows widget tests running on the VM to exercise the web-only QR widgets.
   @visibleForTesting
@@ -27,27 +27,10 @@ class ApkDownloadConfig {
 
   static bool get shouldShowWebQr => kIsWeb || forceShowForTest;
 
-  /// Resolves the relative `/downloads/<apk>` URL hosted alongside the web app.
-  static String hostedSiteUrl() {
-    if (kIsWeb) {
-      return Uri.base.resolve('downloads/$apkFileName').toString();
-    }
-    return githubReleaseUrl;
-  }
-
-  /// Primary default URL encoded in the QR code.
+  /// Primary download URL encoded in the QR code and used by Download buttons.
   static String defaultDownloadUrl() {
     if (configuredUrl.isNotEmpty) return configuredUrl;
-    return hostedSiteUrl();
-  }
-
-  /// Detects local-only origins (`localhost` / `127.0.0.1`) that mobile phones
-  /// cannot reach unless accessed over a LAN IP or public URL.
-  static bool isLoopbackUrl(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return false;
-    final host = uri.host.toLowerCase();
-    return host == 'localhost' || host == '127.0.0.1' || host == '::1';
+    return googleDriveUrl;
   }
 }
 
@@ -184,66 +167,24 @@ Future<void> showApkDownloadDialog(BuildContext context) {
   );
 }
 
-class _ApkDownloadDialog extends StatefulWidget {
+class _ApkDownloadDialog extends StatelessWidget {
   const _ApkDownloadDialog();
 
-  @override
-  State<_ApkDownloadDialog> createState() => _ApkDownloadDialogState();
-}
-
-enum _ApkUrlSource { site, github, custom }
-
-class _ApkDownloadDialogState extends State<_ApkDownloadDialog> {
-  late _ApkUrlSource _source;
-  late TextEditingController _customUrlController;
-
-  @override
-  void initState() {
-    super.initState();
-    final configured = ApkDownloadConfig.configuredUrl;
-    if (configured.isNotEmpty) {
-      _source = _ApkUrlSource.custom;
-      _customUrlController = TextEditingController(text: configured);
-    } else if (kIsWeb) {
-      _source = _ApkUrlSource.site;
-      _customUrlController = TextEditingController(text: ApkDownloadConfig.hostedSiteUrl());
-    } else {
-      _source = _ApkUrlSource.github;
-      _customUrlController = TextEditingController(text: ApkDownloadConfig.githubReleaseUrl);
-    }
-  }
-
-  @override
-  void dispose() {
-    _customUrlController.dispose();
-    super.dispose();
-  }
-
-  String get _activeUrl {
-    return switch (_source) {
-      _ApkUrlSource.site => ApkDownloadConfig.hostedSiteUrl(),
-      _ApkUrlSource.github => ApkDownloadConfig.githubReleaseUrl,
-      _ApkUrlSource.custom => _customUrlController.text.trim().isEmpty
-          ? ApkDownloadConfig.defaultDownloadUrl()
-          : _customUrlController.text.trim(),
-    };
-  }
-
-  Future<void> _copyLink() async {
-    await Clipboard.setData(ClipboardData(text: _activeUrl));
-    if (!mounted) return;
+  Future<void> _copyLink(BuildContext context, String url) async {
+    await Clipboard.setData(ClipboardData(text: url));
+    if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('APK download link copied to clipboard.')),
     );
   }
 
-  void _downloadDirectly() {
+  void _downloadDirectly(BuildContext context, String url) {
     final started = triggerApkDownload(
-      _activeUrl,
+      url,
       fileName: ApkDownloadConfig.apkFileName,
     );
-    if (!started && mounted) {
-      _copyLink();
+    if (!started && context.mounted) {
+      _copyLink(context, url);
     }
   }
 
@@ -251,8 +192,7 @@ class _ApkDownloadDialogState extends State<_ApkDownloadDialog> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final url = _activeUrl;
-    final isLoopback = ApkDownloadConfig.isLoopbackUrl(url);
+    final url = ApkDownloadConfig.defaultDownloadUrl();
 
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
@@ -277,7 +217,7 @@ class _ApkDownloadDialogState extends State<_ApkDownloadDialog> {
                       children: [
                         Text('Download Android APK', style: tt.headlineSmall),
                         Text(
-                          'LoanOwner v${ApkDownloadConfig.appVersion} · Direct Install',
+                          'LoanOwner v${ApkDownloadConfig.appVersion} · Google Drive',
                           style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                         ),
                       ],
@@ -300,73 +240,11 @@ class _ApkDownloadDialogState extends State<_ApkDownloadDialog> {
               ),
               const SizedBox(height: 14),
               Text(
-                'Point your Android camera or QR scanner above to download ${ApkDownloadConfig.apkFileName} directly to your phone.',
+                'Point your Android camera or QR scanner above to download ${ApkDownloadConfig.apkFileName} from Google Drive.',
                 textAlign: TextAlign.center,
                 style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               ),
               const SizedBox(height: 14),
-              if (ApkDownloadConfig.configuredUrl.isEmpty) ...[
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (kIsWeb)
-                      OrchardFilterChip(
-                        label: 'This Web Host',
-                        selected: _source == _ApkUrlSource.site,
-                        onTap: () => setState(() => _source = _ApkUrlSource.site),
-                      ),
-                    OrchardFilterChip(
-                      label: 'GitHub Release',
-                      selected: _source == _ApkUrlSource.github,
-                      onTap: () => setState(() => _source = _ApkUrlSource.github),
-                    ),
-                    OrchardFilterChip(
-                      label: 'Custom / LAN IP',
-                      selected: _source == _ApkUrlSource.custom,
-                      onTap: () => setState(() => _source = _ApkUrlSource.custom),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-              ],
-              if (_source == _ApkUrlSource.custom) ...[
-                TextField(
-                  controller: _customUrlController,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    labelText: 'APK URL (LAN IP or public URL)',
-                    hintText: 'http://192.168.1.10:8080/downloads/loanowner-v0.1.0.apk',
-                    prefixIcon: Icon(Icons.link, size: 18),
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-              if (isLoopback) ...[
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: cs.primaryContainer.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-                    border: Border.all(color: cs.primary.withValues(alpha: 0.3)),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.wifi_tethering, size: 18, color: cs.primary),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'You are on localhost. For phone scanning over Wi-Fi, switch to Custom / LAN IP or GitHub Release so your phone can reach the APK.',
-                          style: tt.bodySmall?.copyWith(color: cs.onSurface),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
@@ -388,12 +266,12 @@ class _ApkDownloadDialogState extends State<_ApkDownloadDialog> {
                 alignment: WrapAlignment.end,
                 children: [
                   OutlinedButton.icon(
-                    onPressed: _copyLink,
+                    onPressed: () => _copyLink(context, url),
                     icon: const Icon(Icons.copy_rounded, size: 16),
                     label: const Text('Copy Link'),
                   ),
                   FilledButton.icon(
-                    onPressed: _downloadDirectly,
+                    onPressed: () => _downloadDirectly(context, url),
                     icon: const Icon(Icons.download_rounded, size: 18),
                     label: const Text('Download APK'),
                   ),

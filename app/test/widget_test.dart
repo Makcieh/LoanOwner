@@ -1,7 +1,10 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:loanowner/data/repositories/loanowner_controller.dart';
 import 'package:loanowner/data/services/demo_world_store.dart';
 import 'package:loanowner/domain/models/models.dart';
 import 'package:loanowner/ui/core/utils/formatters.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('StageSnapshot.compute', () {
@@ -32,6 +35,10 @@ void main() {
       expect(landStageAssetPath('house', 2), 'assets/images/land_stage2_starter.png');
       expect(landStageAssetPath('hotel', 3), 'assets/images/land_hotel_stage3.png');
       expect(landStageAssetPath('orchard', 4), 'assets/images/land_orchard.png');
+      expect(landStageAssetPath('spaylater', 1), 'assets/images/land_spaylater_stage1.png');
+      expect(landStageAssetPath('spaylater', 2), 'assets/images/land_spaylater_stage2.png');
+      expect(landStageAssetPath('spaylater', 3), 'assets/images/land_spaylater_stage3.png');
+      expect(landStageAssetPath('spaylater', 4), 'assets/images/land_spaylater.png');
     });
   });
 
@@ -98,6 +105,285 @@ void main() {
 
       store.markAllNotificationsRead();
       expect(store.notifications.where((n) => !n.isRead), isEmpty);
+    });
+  });
+
+  group('InstallmentCalculator & SPayLater / Loan / Savings logic', () {
+    test('calculates SLoan rate-based and custom monthly plans', () {
+      final byRate = InstallmentCalculator.calculate(
+        planType: 'loan',
+        principalAmount: 5000,
+        termMonths: 12,
+        monthlyInterestRate: 2.5,
+      );
+      expect(byRate.totalInterest, 1500);
+      expect(byRate.totalPayable, 6500);
+      expect(byRate.monthlyDue, 542);
+      expect(byRate.lastInstallmentAmount, 538);
+
+      final custom = InstallmentCalculator.calculate(
+        planType: 'loan',
+        principalAmount: 5000,
+        termMonths: 12,
+        customMonthlyDue: 500,
+      );
+      expect(custom.totalPayable, 6000);
+      expect(custom.totalInterest, 1000);
+      expect(custom.belowPrincipal, isFalse);
+
+      final lowCustom = InstallmentCalculator.calculate(
+        planType: 'loan',
+        principalAmount: 5000,
+        termMonths: 6,
+        customMonthlyDue: 250,
+      );
+      expect(lowCustom.totalPayable, 1500);
+      expect(lowCustom.belowPrincipal, isTrue);
+    });
+
+    test('calculates GLoan upfront deducted fee and SPayLater added fee / 0% promo', () {
+      final gloan = InstallmentCalculator.calculate(
+        planType: 'loan',
+        principalAmount: 5000,
+        termMonths: 6,
+        monthlyInterestRate: 2.5,
+        processingFeeRate: 3,
+        processingFeeMode: 'deducted',
+      );
+      expect(gloan.processingFeeAmount, 150);
+      expect(gloan.netDisbursed, 4850);
+      expect(gloan.totalPayable, 5750);
+
+      final spayPromo = InstallmentCalculator.calculate(
+        planType: 'spaylater',
+        principalAmount: 3000,
+        termMonths: 3,
+        monthlyInterestRate: 3.95,
+        isZeroInterest: true,
+        processingFeeRate: 2,
+        processingFeeMode: 'added',
+      );
+      expect(spayPromo.totalInterest, 0);
+      expect(spayPromo.processingFeeAmount, 60);
+      expect(spayPromo.totalPayable, 3060);
+      expect(spayPromo.monthlyDue, 1020);
+    });
+
+    test('savings keeps target total fixed when monthly deposit is customized', () {
+      final sav = InstallmentCalculator.calculate(
+        planType: 'savings',
+        principalAmount: 12000,
+        termMonths: 6,
+        customMonthlyDue: 1000,
+      );
+      expect(sav.totalPayable, 12000);
+      expect(sav.monthlyDue, 1000);
+    });
+
+    test('handles small amounts without clamp crashes, daily streak, lifetime XP, and upgrade avatar sync', () {
+      final store = DemoWorldStore();
+      final tiny = store.createLand(
+        name: 'Tiny Loan',
+        purpose: 'Test',
+        category: 'my_lands',
+        planType: 'loan',
+        structureType: 'farm',
+        totalAmount: 250, // < 500
+        dueDate: '2027-01-05',
+        products: const [],
+        owners: const [],
+      );
+      expect(tiny.monthlyDue, 250);
+
+      // Two payments on the same day -> streak stays 1, overpayment clamped
+      store.logPayment(landId: tiny.id, amount: 50, method: 'GCash', referenceNote: '');
+      final (afterOverpay, xp2, _) =
+          store.logPayment(landId: tiny.id, amount: 9999, method: 'GCash', referenceNote: '');
+      expect(afterOverpay.paidAmount, 250);
+      expect(xp2, 25); // min 25 XP for ₱200 applied, not 1000 XP for ₱9999
+      expect(store.user.streakDays, 1);
+
+      // Paying completed land throws
+      expect(
+        () => store.logPayment(landId: tiny.id, amount: 10, method: 'Cash', referenceNote: ''),
+        throwsStateError,
+      );
+
+      // Claim ready quests, unlock & equip builder -> updates self caretaker avatar & keeps lifetimeXp
+      for (final q in store.quests.where((q) => q.status == 'ready').toList()) {
+        store.claimQuest(q.id);
+      }
+      final lifetimeBeforeSpend = store.user.effectiveLifetimeXp;
+      final levelBeforeSpend = store.user.worldLevel;
+      expect(store.unlockUpgrade('upg_builder'), isTrue);
+      expect(store.user.effectiveLifetimeXp, lifetimeBeforeSpend);
+      expect(store.user.worldLevel, levelBeforeSpend);
+
+      store.equipUpgrade('upg_builder');
+      expect(store.caretakers.firstWhere((c) => c.isSelf).avatarKey, 'builder');
+      expect(store.lands.first.owners.firstWhere((o) => o.isSelf).avatarKey, 'builder');
+
+      // Update & delete land
+      store.updateLand(tiny.id, name: 'Renamed Tiny');
+      expect(store.lands.first.name, 'Renamed Tiny');
+      store.deleteLand(tiny.id);
+      expect(store.lands, isEmpty);
+    });
+
+    test('persists demo state, theme mode, and session via SharedPreferences', () async {
+      SharedPreferences.setMockInitialValues({});
+      final ctrl1 = LoanOwnerController(persist: true);
+      await ctrl1.initialize();
+      await ctrl1.signUp(fullName: 'Ada Lovelace', email: 'ada@example.com', password: 'password123');
+      ctrl1.toggleThemeMode();
+      await ctrl1.createLand(
+        name: 'Saved SPayLater',
+        purpose: 'Shopping',
+        category: 'my_lands',
+        planType: 'spaylater',
+        structureType: 'farm',
+        totalAmount: 3000,
+        termMonths: 3,
+        monthlyDue: 1000,
+        billingDay: 15,
+        dueDate: '2027-01-15',
+        products: const [LandProduct(id: 'p1', name: 'Headphones', amount: 3000)],
+        owners: const [],
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final ctrl2 = LoanOwnerController(persist: true);
+      await ctrl2.initialize();
+      expect(ctrl2.isAuthenticated, isTrue);
+      expect(ctrl2.themeMode, ThemeMode.dark);
+      expect(ctrl2.lands.length, 1);
+      expect(ctrl2.lands.first.isSpayLater, isTrue);
+      expect(ctrl2.lands.first.billingDay, 15);
+
+      // Sign out and sign back in with same email -> keeps saved lands
+      ctrl2.signOut();
+      expect(ctrl2.isAuthenticated, isFalse);
+      await ctrl2.signIn(email: 'ada@example.com', password: 'password123');
+      expect(ctrl2.lands.length, 1);
+    });
+
+    test('enforces single SPayLater Hub and auto-sums per-person products on SPayLater & SLoan', () {
+      final store = DemoWorldStore();
+      final carlo = store.inviteCaretaker('Carlo', roleTitle: 'Friend');
+
+      // 1st SPayLater order creates the single SPayLater Hub with spaylater sprite
+      final hub = store.createLand(
+        name: 'SPayLater Hub',
+        purpose: 'Shopping',
+        category: 'my_lands',
+        planType: 'spaylater',
+        structureType: 'farm', // overridden to spaylater
+        principalAmount: 3000,
+        totalAmount: 3000,
+        termMonths: 3,
+        monthlyDue: 1000,
+        isZeroInterest: true,
+        billingDay: 5,
+        dueDate: '2027-01-05',
+        products: const [
+          LandProduct(
+            id: 'p_shoes',
+            name: 'Running Shoes',
+            amount: 3000,
+            termMonths: 3,
+            monthlyDue: 1000,
+            totalAmount: 3000,
+            isZeroInterest: true,
+          ),
+        ],
+        owners: const [],
+      );
+      expect(hub.structureType, 'spaylater');
+      expect(store.lands.length, 1);
+
+      // 2nd SPayLater createLand merges into the existing hub automatically
+      final merged = store.createLand(
+        name: 'Wireless Mouse',
+        purpose: 'Gadgets',
+        category: 'my_lands',
+        planType: 'spaylater',
+        structureType: 'spaylater',
+        principalAmount: 1000,
+        totalAmount: 1000,
+        termMonths: 1,
+        monthlyDue: 1000,
+        dueDate: '2027-01-05',
+        products: const [],
+        owners: const [],
+      );
+      expect(merged.id, hub.id);
+      expect(store.lands.length, 1);
+      expect(merged.totalAmount, 4000);
+      expect(merged.monthlyDue, 2000);
+      expect(merged.products.length, 2);
+
+      // Friend Carlo uses SPayLater to buy a ₱12,000 Tablet (12 mos, ₱1,000/mo)
+      final withCarlo = store.addProductToLand(
+        hub.id,
+        LandProduct(
+          id: 'p_tab',
+          name: 'Samsung Tablet',
+          amount: 12000,
+          caretakerId: carlo.id,
+          termMonths: 12,
+          monthlyDue: 1000,
+          totalAmount: 12000,
+          isZeroInterest: true,
+        ),
+      );
+      expect(withCarlo.totalAmount, 16000);
+      expect(withCarlo.monthlyDue, 3000);
+      expect(withCarlo.termMonths, 12);
+      expect(withCarlo.category, 'shared');
+      expect(withCarlo.owners.firstWhere((o) => o.caretakerId == carlo.id).shareAmount, 12000);
+      expect(withCarlo.owners.firstWhere((o) => o.isSelf).shareAmount, 4000);
+
+      // Removing Carlo's tablet reverts total & removes unpaid Carlo from land owners
+      final afterRemove = store.deleteProductFromLand(hub.id, 'p_tab');
+      expect(afterRemove.totalAmount, 4000);
+      expect(afterRemove.owners.any((o) => o.caretakerId == carlo.id), isFalse);
+      expect(afterRemove.category, 'my_lands');
+
+      // Cannot delete the final order on SPayLater Hub
+      store.deleteProductFromLand(hub.id, 'p_shoes');
+      final lastId = store.lands.firstWhere((l) => l.id == hub.id).products.single.id;
+      expect(() => store.deleteProductFromLand(hub.id, lastId), throwsStateError);
+
+      // SLoan (un-itemized ₱5,000): adding Carlo's ₱3,000 tablet preserves baseline ₱5,000 -> ₱8,000 total
+      final sloan = store.createLand(
+        name: 'SLoan',
+        purpose: 'Cash',
+        category: 'my_lands',
+        planType: 'loan',
+        structureType: 'farm',
+        totalAmount: 5000,
+        termMonths: 6,
+        monthlyDue: 834,
+        dueDate: '2027-01-15',
+        products: const [],
+        owners: const [],
+      );
+      final sloanUpdated = store.addProductToLand(
+        sloan.id,
+        LandProduct(
+          id: 'p_sloan_tab',
+          name: 'Tablet Share',
+          amount: 3000,
+          caretakerId: carlo.id,
+          termMonths: 6,
+          monthlyDue: 500,
+          totalAmount: 3000,
+        ),
+      );
+      expect(sloanUpdated.totalAmount, 8000);
+      expect(sloanUpdated.products.length, 2);
+      expect(sloanUpdated.owners.firstWhere((o) => o.caretakerId == carlo.id).shareAmount, 3000);
+      expect(sloanUpdated.owners.firstWhere((o) => o.isSelf).shareAmount, 5000);
     });
   });
 }

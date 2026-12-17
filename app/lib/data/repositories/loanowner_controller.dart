@@ -1,30 +1,45 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../domain/models/models.dart';
 import '../services/cloudflare_api_client.dart';
 import '../services/demo_world_store.dart';
+import '../services/local_storage.dart';
 
 class LoanOwnerController extends ChangeNotifier {
   LoanOwnerController({
     CloudflareApiClient? apiClient,
     DemoWorldStore? demoStore,
+    LocalStorage? storage,
     bool startAuthenticated = false,
-  }) : _api = apiClient ??
+    bool persist = false,
+  })  : _api = apiClient ??
             CloudflareApiClient(
               baseUrl: const String.fromEnvironment('API_BASE_URL', defaultValue: ''),
             ),
         _demo = demoStore ?? DemoWorldStore(),
-        _isAuthenticated = startAuthenticated {
+        _storage = storage ?? LocalStorage(),
+        _isAuthenticated = startAuthenticated,
+        _persist = persist {
+    final now = DateTime.now();
+    _calendarYear = now.year;
+    _calendarMonth = now.month;
     _syncFromDemo();
   }
 
   final CloudflareApiClient _api;
   final DemoWorldStore _demo;
+  final LocalStorage _storage;
+  final bool _persist;
 
   bool _isAuthenticated;
   bool _usingLiveApi = false;
   bool _isLoading = false;
+  bool _initialized = false;
   String? _errorMessage;
   ThemeMode _themeMode = ThemeMode.light;
+  late int _calendarYear;
+  late int _calendarMonth;
+  bool _hasSavedDemoAccount = false;
 
   late UserProfile _user;
   late PortfolioSummary _summary;
@@ -44,13 +59,18 @@ class LoanOwnerController extends ChangeNotifier {
 
   bool get isAuthenticated => _isAuthenticated;
   bool get usingLiveApi => _usingLiveApi;
+  bool get isApiConfigured => _api.isConfigured;
   bool get isLoading => _isLoading;
+  bool get initialized => _initialized;
   String? get errorMessage => _errorMessage;
   ThemeMode get themeMode => _themeMode;
+  int get calendarYear => _calendarYear;
+  int get calendarMonth => _calendarMonth;
 
   UserProfile get user => _user;
   PortfolioSummary get summary => _summary;
   List<LandPlot> get lands => List.unmodifiable(_lands);
+  LandPlot? get spayLaterHub => _lands.where((l) => l.isSpayLater).firstOrNull;
   List<PaymentRecord> get payments => List.unmodifiable(_payments);
   CaretakersSummary get caretakersSummary => _caretakersSummary;
   List<Caretaker> get caretakers => List.unmodifiable(_caretakers);
@@ -65,6 +85,56 @@ class LoanOwnerController extends ChangeNotifier {
   NotificationPreferences get preferences => _preferences;
   int get unreadNotificationsCount => _notifications.where((n) => !n.isRead).length;
 
+  Future<void> initialize() async {
+    if (_initialized) return;
+    _initialized = true;
+    if (!_persist) return;
+
+    final savedTheme = await _storage.loadThemeMode();
+    if (savedTheme != null) {
+      _themeMode = savedTheme;
+    }
+
+    if (_api.isConfigured) {
+      final token = await _storage.loadAuthToken();
+      if (token != null) {
+        _api.token = token;
+        try {
+          _user = await _api.fetchMe();
+          _usingLiveApi = true;
+          _isAuthenticated = true;
+          await refreshAll();
+        } catch (_) {
+          _api.token = null;
+          _usingLiveApi = false;
+          _isAuthenticated = false;
+          await _storage.saveAuthToken(null);
+        }
+      }
+    } else {
+      final snapshot = await _storage.loadDemoSnapshot();
+      if (snapshot != null && _demo.restoreSnapshot(snapshot)) {
+        _hasSavedDemoAccount = true;
+        _syncFromDemo();
+      }
+      if (!_isAuthenticated) {
+        final wasSignedIn = await _storage.loadDemoAuthenticated();
+        if (wasSignedIn && _hasSavedDemoAccount) {
+          _isAuthenticated = true;
+        }
+      }
+    }
+
+    notifyListeners();
+  }
+
+  void _saveDemoIfEnabled() {
+    if (!_persist || _usingLiveApi) return;
+    _hasSavedDemoAccount = true;
+    unawaited(_storage.saveDemoSnapshot(_demo.exportSnapshot()));
+    unawaited(_storage.saveDemoAuthenticated(_isAuthenticated));
+  }
+
   LandPlot? findLand(String id) {
     for (final land in _lands) {
       if (land.id == id) return land;
@@ -77,15 +147,27 @@ class LoanOwnerController extends ChangeNotifier {
 
   void toggleThemeMode() {
     _themeMode = _themeMode == ThemeMode.light ? ThemeMode.dark : ThemeMode.light;
+    if (_persist) {
+      unawaited(_storage.saveThemeMode(_themeMode));
+    }
     notifyListeners();
   }
 
   void clearError() {
+    if (_errorMessage == null) return;
     _errorMessage = null;
     notifyListeners();
   }
 
+  String _friendlyError(Object e, String fallback) {
+    if (e is ApiException) return e.message;
+    if (e is StateError) return e.message;
+    if (e is ArgumentError) return '${e.message ?? fallback}';
+    return fallback;
+  }
+
   void _syncFromDemo() {
+    _demo.syncDueNotifications();
     _user = _demo.user;
     _lands = _demo.lands;
     _summary = _demo.computePortfolioSummary();
@@ -95,7 +177,10 @@ class LoanOwnerController extends ChangeNotifier {
     _quests = _demo.quests;
     _caretakerUpgrades = _demo.caretakerUpgrades;
     _landmarkUpgrades = _demo.landmarkUpgrades;
-    final (events, upcoming, dueTotal) = _demo.computeCalendar();
+    final (events, upcoming, dueTotal) = _demo.computeCalendar(
+      year: _calendarYear,
+      month: _calendarMonth,
+    );
     _calendarEvents = events;
     _upcomingDueDates = upcoming;
     _dueTotalInMonth = dueTotal;
@@ -110,22 +195,32 @@ class LoanOwnerController extends ChangeNotifier {
     notifyListeners();
     try {
       if (_api.isConfigured) {
-        final (_, user) = await _api.signIn(email: email, password: password);
+        final (token, user) = await _api.signIn(email: email, password: password);
         _user = user;
         _usingLiveApi = true;
         _isAuthenticated = true;
+        if (_persist) {
+          await _storage.saveAuthToken(token);
+        }
         await refreshAll();
         return true;
       }
-      final localName = email.contains('@')
-          ? email.split('@').first.replaceAll('.', ' ')
-          : 'Loan Owner';
-      _demo.reset(fullName: localName, email: email);
-      _syncFromDemo();
+
+      final normalizedEmail = email.trim().toLowerCase();
+      final matchesExisting =
+          _hasSavedDemoAccount && _demo.user.email.toLowerCase() == normalizedEmail;
+      if (!matchesExisting) {
+        final localName = normalizedEmail.contains('@')
+            ? normalizedEmail.split('@').first.replaceAll('.', ' ')
+            : 'Loan Owner';
+        _demo.reset(fullName: localName, email: normalizedEmail);
+      }
       _isAuthenticated = true;
+      _syncFromDemo();
+      _saveDemoIfEnabled();
       return true;
     } catch (e) {
-      _errorMessage = e is ApiException ? e.message : 'Unable to sign in right now.';
+      _errorMessage = _friendlyError(e, 'Unable to sign in right now.');
       return false;
     } finally {
       _isLoading = false;
@@ -143,19 +238,27 @@ class LoanOwnerController extends ChangeNotifier {
     notifyListeners();
     try {
       if (_api.isConfigured) {
-        final (_, user) = await _api.signUp(fullName: fullName, email: email, password: password);
+        final (token, user) = await _api.signUp(
+          fullName: fullName,
+          email: email,
+          password: password,
+        );
         _user = user;
         _usingLiveApi = true;
         _isAuthenticated = true;
+        if (_persist) {
+          await _storage.saveAuthToken(token);
+        }
         await refreshAll();
         return true;
       }
-      _demo.reset(fullName: fullName, email: email);
-      _syncFromDemo();
+      _demo.reset(fullName: fullName, email: email.trim().toLowerCase());
       _isAuthenticated = true;
+      _syncFromDemo();
+      _saveDemoIfEnabled();
       return true;
     } catch (e) {
-      _errorMessage = e is ApiException ? e.message : 'Unable to create account.';
+      _errorMessage = _friendlyError(e, 'Unable to create account.');
       return false;
     } finally {
       _isLoading = false;
@@ -167,6 +270,39 @@ class LoanOwnerController extends ChangeNotifier {
     _api.token = null;
     _usingLiveApi = false;
     _isAuthenticated = false;
+    _errorMessage = null;
+    if (_persist) {
+      unawaited(_storage.saveAuthToken(null));
+      unawaited(_storage.saveDemoAuthenticated(false));
+    }
+    notifyListeners();
+  }
+
+  Future<void> selectCalendarMonth(int year, int month) async {
+    final normalized = DateTime(year, month, 1);
+    _calendarYear = normalized.year;
+    _calendarMonth = normalized.month;
+    if (_usingLiveApi) {
+      try {
+        final (events, upcoming, dueTotal) = await _api.fetchCalendar(
+          year: _calendarYear,
+          month: _calendarMonth,
+        );
+        _calendarEvents = events;
+        _upcomingDueDates = upcoming;
+        _dueTotalInMonth = dueTotal;
+      } catch (e) {
+        _errorMessage = _friendlyError(e, 'Could not load calendar month.');
+      }
+    } else {
+      final (events, upcoming, dueTotal) = _demo.computeCalendar(
+        year: _calendarYear,
+        month: _calendarMonth,
+      );
+      _calendarEvents = events;
+      _upcomingDueDates = upcoming;
+      _dueTotalInMonth = dueTotal;
+    }
     notifyListeners();
   }
 
@@ -184,7 +320,7 @@ class LoanOwnerController extends ChangeNotifier {
         _api.fetchOwners(),
         _api.fetchQuests(),
         _api.fetchUpgrades(),
-        _api.fetchCalendar(),
+        _api.fetchCalendar(year: _calendarYear, month: _calendarMonth),
         _api.fetchInsights(),
         _api.fetchNotifications(),
       ]);
@@ -210,7 +346,7 @@ class LoanOwnerController extends ChangeNotifier {
       _notifications = notifs;
       _preferences = prefs;
     } catch (e) {
-      _errorMessage = e is ApiException ? e.message : 'Could not sync with Cloudflare API';
+      _errorMessage = _friendlyError(e, 'Could not sync with Cloudflare API');
     }
     notifyListeners();
   }
@@ -219,19 +355,49 @@ class LoanOwnerController extends ChangeNotifier {
     required String name,
     required String purpose,
     required String category,
+    String? planType,
     required String structureType,
     required int totalAmount,
+    int? principalAmount,
+    int? termMonths,
+    int? monthlyDue,
+    double interestRate = 0,
+    double processingFeeRate = 0,
+    String processingFeeMode = 'none',
+    int? billingDay,
+    bool isZeroInterest = false,
+    int shippingFee = 0,
+    int voucherDiscount = 0,
+    String shopName = '',
+    double lateFeeRate = 0,
+    bool monthlyDueOverride = false,
     required String dueDate,
     required List<LandProduct> products,
     required List<LandOwnerShare> owners,
   }) async {
+    final resolvedPlanType = planType ??
+        (category == 'savings' || structureType == 'orchard' ? 'savings' : 'loan');
     if (_usingLiveApi) {
       final created = await _api.createLand(
         name: name,
         purpose: purpose,
         category: category,
+        planType: resolvedPlanType,
         structureType: structureType,
         totalAmount: totalAmount,
+        principalAmount: principalAmount,
+        termMonths: termMonths ?? 1,
+        monthlyDue: monthlyDue,
+        interestRate: interestRate,
+        processingFeeRate: processingFeeRate,
+        processingFeeMode: processingFeeMode,
+        billingDay: billingDay,
+        isZeroInterest: isZeroInterest,
+        shippingFee: shippingFee,
+        voucherDiscount: voucherDiscount,
+        shopName: shopName,
+        lateFeeRate: lateFeeRate,
+        monthlyDueOverride: monthlyDueOverride,
         dueDate: dueDate,
         products: products,
         owners: owners
@@ -249,15 +415,143 @@ class LoanOwnerController extends ChangeNotifier {
       name: name,
       purpose: purpose,
       category: category,
+      planType: resolvedPlanType,
       structureType: structureType,
       totalAmount: totalAmount,
+      principalAmount: principalAmount,
+      termMonths: termMonths,
+      monthlyDue: monthlyDue,
+      interestRate: interestRate,
+      processingFeeRate: processingFeeRate,
+      processingFeeMode: processingFeeMode,
+      billingDay: billingDay,
+      isZeroInterest: isZeroInterest,
+      shippingFee: shippingFee,
+      voucherDiscount: voucherDiscount,
+      shopName: shopName,
+      lateFeeRate: lateFeeRate,
+      monthlyDueOverride: monthlyDueOverride,
       dueDate: dueDate,
       products: products,
       owners: owners,
     );
     _syncFromDemo();
+    _saveDemoIfEnabled();
     notifyListeners();
     return created;
+  }
+
+  Future<LandPlot> updateLand(
+    String landId, {
+    String? name,
+    String? purpose,
+    String? planType,
+    String? structureType,
+    int? totalAmount,
+    int? principalAmount,
+    int? termMonths,
+    int? monthlyDue,
+    double? interestRate,
+    double? processingFeeRate,
+    String? processingFeeMode,
+    int? billingDay,
+    bool? isZeroInterest,
+    int? shippingFee,
+    int? voucherDiscount,
+    String? shopName,
+    double? lateFeeRate,
+    bool? monthlyDueOverride,
+    String? dueDate,
+  }) async {
+    if (_usingLiveApi) {
+      final updated = await _api.updateLand(landId, {
+        'name': ?name,
+        'purpose': ?purpose,
+        'planType': ?planType,
+        'structureType': ?structureType,
+        'totalAmount': ?totalAmount,
+        'principalAmount': ?principalAmount,
+        'termMonths': ?termMonths,
+        'monthlyDue': ?monthlyDue,
+        'interestRate': ?interestRate,
+        'processingFeeRate': ?processingFeeRate,
+        'processingFeeMode': ?processingFeeMode,
+        'billingDay': ?billingDay,
+        'isZeroInterest': ?isZeroInterest,
+        'shippingFee': ?shippingFee,
+        'voucherDiscount': ?voucherDiscount,
+        'shopName': ?shopName,
+        'lateFeeRate': ?lateFeeRate,
+        'monthlyDueOverride': ?monthlyDueOverride,
+        'dueDate': ?dueDate,
+      });
+      await refreshAll();
+      return updated;
+    }
+    final updated = _demo.updateLand(
+      landId,
+      name: name,
+      purpose: purpose,
+      planType: planType,
+      structureType: structureType,
+      totalAmount: totalAmount,
+      principalAmount: principalAmount,
+      termMonths: termMonths,
+      monthlyDue: monthlyDue,
+      interestRate: interestRate,
+      processingFeeRate: processingFeeRate,
+      processingFeeMode: processingFeeMode,
+      billingDay: billingDay,
+      isZeroInterest: isZeroInterest,
+      shippingFee: shippingFee,
+      voucherDiscount: voucherDiscount,
+      shopName: shopName,
+      lateFeeRate: lateFeeRate,
+      monthlyDueOverride: monthlyDueOverride,
+      dueDate: dueDate,
+    );
+    _syncFromDemo();
+    _saveDemoIfEnabled();
+    notifyListeners();
+    return updated;
+  }
+
+  Future<void> deleteLand(String landId) async {
+    if (_usingLiveApi) {
+      await _api.deleteLand(landId);
+      await refreshAll();
+      return;
+    }
+    _demo.deleteLand(landId);
+    _syncFromDemo();
+    _saveDemoIfEnabled();
+    notifyListeners();
+  }
+
+  Future<LandPlot> addProductToLand(String landId, LandProduct product) async {
+    if (_usingLiveApi) {
+      final updated = await _api.addProductToLand(landId, product);
+      await refreshAll();
+      return updated;
+    }
+    final updated = _demo.addProductToLand(landId, product);
+    _syncFromDemo();
+    _saveDemoIfEnabled();
+    notifyListeners();
+    return updated;
+  }
+
+  Future<LandPlot> deleteProductFromLand(String landId, String productId) async {
+    if (_usingLiveApi) {
+      final updated = await _api.deleteProductFromLand(landId, productId);
+      await refreshAll();
+      return updated;
+    }
+    final updated = _demo.deleteProductFromLand(landId, productId);
+    _syncFromDemo();
+    _saveDemoIfEnabled();
+    notifyListeners();
+    return updated;
   }
 
   Future<(LandPlot, int, bool)> logPayment({
@@ -292,20 +586,91 @@ class LoanOwnerController extends ChangeNotifier {
       referenceNote: referenceNote,
     );
     _syncFromDemo();
+    _saveDemoIfEnabled();
     notifyListeners();
     return result;
   }
 
-  Future<Caretaker> inviteCaretaker(String name, {String roleTitle = 'Co-owner'}) async {
+  Future<void> deletePayment(String paymentId) async {
     if (_usingLiveApi) {
-      final ct = await _api.inviteOwner(name: name, roleTitle: roleTitle);
+      await _api.deletePayment(paymentId);
+      await refreshAll();
+      return;
+    }
+    _demo.deletePayment(paymentId);
+    _syncFromDemo();
+    _saveDemoIfEnabled();
+    notifyListeners();
+  }
+
+  Future<Caretaker> inviteCaretaker(
+    String name, {
+    String roleTitle = 'Co-owner',
+    String avatarKey = 'gardener',
+    String colorTone = 'secondary',
+  }) async {
+    if (_usingLiveApi) {
+      final ct = await _api.inviteOwner(
+        name: name,
+        roleTitle: roleTitle,
+        avatarKey: avatarKey,
+        colorTone: colorTone,
+      );
       await refreshAll();
       return ct;
     }
-    final ct = _demo.inviteCaretaker(name, roleTitle: roleTitle);
+    final ct = _demo.inviteCaretaker(
+      name,
+      roleTitle: roleTitle,
+      avatarKey: avatarKey,
+      colorTone: colorTone,
+    );
     _syncFromDemo();
+    _saveDemoIfEnabled();
     notifyListeners();
     return ct;
+  }
+
+  Future<void> updateCaretaker(
+    String caretakerId, {
+    String? name,
+    String? roleTitle,
+    String? avatarKey,
+    String? colorTone,
+  }) async {
+    if (_usingLiveApi) {
+      await _api.updateOwner(
+        caretakerId,
+        name: name,
+        roleTitle: roleTitle,
+        avatarKey: avatarKey,
+        colorTone: colorTone,
+      );
+      await refreshAll();
+      return;
+    }
+    _demo.updateCaretaker(
+      caretakerId,
+      name: name,
+      roleTitle: roleTitle,
+      avatarKey: avatarKey,
+      colorTone: colorTone,
+    );
+    _syncFromDemo();
+    _saveDemoIfEnabled();
+    notifyListeners();
+  }
+
+  Future<void> deleteCaretaker(String caretakerId) async {
+    if (_usingLiveApi) {
+      await _api.deleteOwner(caretakerId);
+      await refreshAll();
+      return;
+    }
+    _demo.deleteCaretaker(caretakerId);
+    _syncFromDemo();
+    _saveDemoIfEnabled();
+    notifyListeners();
   }
 
   Future<void> assignOwnerToLand(String landId, Caretaker caretaker, int shareAmount) async {
@@ -320,6 +685,19 @@ class LoanOwnerController extends ChangeNotifier {
     }
     _demo.assignOwnerToLand(landId, caretaker, shareAmount);
     _syncFromDemo();
+    _saveDemoIfEnabled();
+    notifyListeners();
+  }
+
+  Future<void> removeOwnerFromLand(String landId, String caretakerId) async {
+    if (_usingLiveApi) {
+      await _api.removeOwnerFromLand(landId: landId, caretakerId: caretakerId);
+      await refreshAll();
+      return;
+    }
+    _demo.removeOwnerFromLand(landId, caretakerId);
+    _syncFromDemo();
+    _saveDemoIfEnabled();
     notifyListeners();
   }
 
@@ -332,6 +710,7 @@ class LoanOwnerController extends ChangeNotifier {
     }
     final xp = _demo.claimQuest(questId);
     _syncFromDemo();
+    _saveDemoIfEnabled();
     notifyListeners();
     return xp;
   }
@@ -343,13 +722,14 @@ class LoanOwnerController extends ChangeNotifier {
         await refreshAll();
         return true;
       } catch (e) {
-        _errorMessage = e is ApiException ? e.message : 'Unable to unlock upgrade';
+        _errorMessage = _friendlyError(e, 'Unable to unlock upgrade');
         notifyListeners();
         return false;
       }
     }
     final ok = _demo.unlockUpgrade(upgradeId);
     _syncFromDemo();
+    _saveDemoIfEnabled();
     notifyListeners();
     return ok;
   }
@@ -362,6 +742,7 @@ class LoanOwnerController extends ChangeNotifier {
     }
     _demo.equipUpgrade(upgradeId);
     _syncFromDemo();
+    _saveDemoIfEnabled();
     notifyListeners();
   }
 
@@ -373,6 +754,7 @@ class LoanOwnerController extends ChangeNotifier {
     }
     _demo.markAllNotificationsRead();
     _syncFromDemo();
+    _saveDemoIfEnabled();
     notifyListeners();
   }
 
@@ -384,17 +766,23 @@ class LoanOwnerController extends ChangeNotifier {
     }
     _demo.markNotificationRead(id);
     _syncFromDemo();
+    _saveDemoIfEnabled();
     notifyListeners();
   }
 
   Future<void> updatePreferences(NotificationPreferences next) async {
     if (_usingLiveApi) {
       _preferences = await _api.updateNotificationPreferences(next);
+      if (next.notifyDue3Days) {
+        await refreshAll();
+        return;
+      }
       notifyListeners();
       return;
     }
     _demo.updatePreferences(next);
     _syncFromDemo();
+    _saveDemoIfEnabled();
     notifyListeners();
   }
 }

@@ -48,14 +48,6 @@ class _SignUpViewState extends State<SignUpView> {
     }
   }
 
-  void _showProviderNotice(String provider) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$provider sign-up will be enabled in an upcoming release. Create an account with email & password for v0.1.'),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -178,6 +170,8 @@ class _SignUpViewState extends State<SignUpView> {
           TextField(
             controller: _passwordController,
             obscureText: _obscurePassword,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => controller.isLoading ? null : _submit(),
             decoration: InputDecoration(
               hintText: 'At least 8 characters',
               prefixIcon: const Icon(Icons.lock_outline, size: 20),
@@ -211,40 +205,6 @@ class _SignUpViewState extends State<SignUpView> {
               controller.isLoading ? 'Creating account...' : 'Create Account & Claim Land',
             ),
           ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              const Expanded(child: Divider()),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Text(
-                  'Or sign up with',
-                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                ),
-              ),
-              const Expanded(child: Divider()),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: controller.isLoading ? null : () => _showProviderNotice('Google'),
-                  icon: const Icon(Icons.mail_outline, size: 18),
-                  label: const Text('Google'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: controller.isLoading ? null : () => _showProviderNotice('Passkey'),
-                  icon: const Icon(Icons.key_outlined, size: 18),
-                  label: const Text('Passkey'),
-                ),
-              ),
-            ],
-          ),
           const SizedBox(height: 18),
           Wrap(
             alignment: WrapAlignment.center,
@@ -254,7 +214,10 @@ class _SignUpViewState extends State<SignUpView> {
             children: [
               Text('Already own land?', style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
               TextButton(
-                onPressed: () => context.go('/sign-in'),
+                onPressed: () {
+                  controller.clearError();
+                  context.go('/sign-in');
+                },
                 style: TextButton.styleFrom(
                   padding: EdgeInsets.zero,
                   minimumSize: Size.zero,

@@ -199,7 +199,24 @@ class _CaretakerUpgradeCard extends StatelessWidget {
                   )
                 : item.unlocked
                     ? OutlinedButton(
-                        onPressed: () => controller.equipUpgrade(item.id),
+                        onPressed: () async {
+                          try {
+                            await controller.equipUpgrade(item.id);
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Equipped ${item.title}! Your caretaker on the map is updated.',
+                                ),
+                              ),
+                            );
+                          } catch (_) {
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Unable to equip upgrade right now.')),
+                            );
+                          }
+                        },
                         style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 8)),
                         child: const Text('Equip'),
                       )

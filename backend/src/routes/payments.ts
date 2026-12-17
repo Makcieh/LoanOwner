@@ -5,8 +5,11 @@ import type { AppEnv } from '../types';
 import {
   calculatePaymentXp,
   computeStageInfo,
+  computeUpdatedStreak,
   computeWorldLevelAfterXp,
   formatShortDate,
+  resolveNextUnpaidDueDate,
+  XP_PER_LEVEL,
 } from '../utils/gamification';
 import { loadEnrichedLands } from './lands';
 
@@ -14,7 +17,7 @@ const logPaymentSchema = z.object({
   landId: z.string().trim().min(1, 'Land ID is required'),
   caretakerId: z.string().trim().optional(),
   amount: z.number().int().positive('Payment amount must be greater than 0'),
-  method: z.enum(['GCash', 'Maya', 'Bank Transfer', 'Cash']).default('GCash'),
+  method: z.enum(['GCash', 'Maya', 'ShopeePay', 'Bank Transfer', 'Cash']).default('GCash'),
   referenceNote: z.string().trim().max(200).default(''),
 });
 
@@ -42,7 +45,7 @@ paymentRoutes.get('/', async (c) => {
          JOIN lands l ON l.id = p.land_id
          JOIN caretakers c ON c.id = p.caretaker_id
          WHERE p.user_id = ?
-         ORDER BY p.paid_at DESC LIMIT 50`
+         ORDER BY p.paid_at DESC LIMIT 100`
       ).bind(userId);
 
   const res = await query.all<{
@@ -91,19 +94,46 @@ paymentRoutes.post('/', async (c) => {
 
   const [land, user] = await Promise.all([
     c.env.DB.prepare(
-      `SELECT id, name, total_amount, paid_amount, category FROM lands WHERE id = ? AND user_id = ?`
+      `SELECT id, name, total_amount, paid_amount, category, plan_type, monthly_due, term_months, due_date, first_due_date, billing_day
+       FROM lands WHERE id = ? AND user_id = ?`
     )
       .bind(landId, userId)
-      .first<{ id: string; name: string; total_amount: number; paid_amount: number; category: string }>(),
-    c.env.DB.prepare(`SELECT id, xp, world_level, streak_days FROM users WHERE id = ?`)
+      .first<{
+        id: string;
+        name: string;
+        total_amount: number;
+        paid_amount: number;
+        category: string;
+        plan_type: string;
+        monthly_due: number;
+        term_months: number;
+        due_date: string;
+        first_due_date: string;
+        billing_day: number;
+      }>(),
+    c.env.DB.prepare(`SELECT id, xp, lifetime_xp, world_level, streak_days, last_payment_date FROM users WHERE id = ?`)
       .bind(userId)
-      .first<{ id: string; xp: number; world_level: number; streak_days: number }>(),
+      .first<{
+        id: string;
+        xp: number;
+        lifetime_xp: number;
+        world_level: number;
+        streak_days: number;
+        last_payment_date: string | null;
+      }>(),
   ]);
 
   if (!land) return c.json({ error: 'Land not found' }, 404);
   if (!user) return c.json({ error: 'User not found' }, 404);
 
-  let caretakerId = parsed.data.caretakerId;
+  const remaining = Math.max(0, land.total_amount - land.paid_amount);
+  if (remaining <= 0) {
+    return c.json({ error: 'This land is already fully paid off' }, 400);
+  }
+
+  const appliedAmount = Math.min(amount, remaining);
+
+  const caretakerId = parsed.data.caretakerId;
   let caretakerInfo: { id: string; name: string; initials: string; is_self: number } | null = null;
 
   if (caretakerId) {
@@ -127,21 +157,33 @@ paymentRoutes.post('/', async (c) => {
   }
 
   const previousStage = computeStageInfo(land.paid_amount, land.total_amount);
-  const newPaidAmount = Math.min(land.total_amount, land.paid_amount + amount);
+  const newPaidAmount = land.paid_amount + appliedAmount;
   const nextStage = computeStageInfo(newPaidAmount, land.total_amount);
-  const xpEarned = calculatePaymentXp(amount);
-  const levelUpdate = computeWorldLevelAfterXp(user.world_level, user.xp, xpEarned);
+  const xpEarned = calculatePaymentXp(appliedAmount);
+  const levelUpdate = computeWorldLevelAfterXp(user.world_level, user.xp, user.lifetime_xp ?? user.xp, xpEarned);
   const now = new Date().toISOString();
+  const todayDate = now.slice(0, 10);
+  const nextStreak = computeUpdatedStreak(user.streak_days, user.last_payment_date, todayDate);
   const paymentId = crypto.randomUUID();
+  const nextDueDate = resolveNextUnpaidDueDate({
+    planType: land.plan_type || 'loan',
+    totalAmount: land.total_amount,
+    paidAmount: newPaidAmount,
+    monthlyDue: land.monthly_due,
+    termMonths: land.term_months || 1,
+    firstDueDate: land.first_due_date || land.due_date,
+    billingDay: land.billing_day || 5,
+  });
 
   const statements: D1PreparedStatement[] = [
     c.env.DB.prepare(
       `INSERT INTO payments (id, user_id, land_id, caretaker_id, amount, method, reference_note, xp_earned, paid_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(paymentId, userId, landId, caretakerInfo.id, amount, method, referenceNote, xpEarned, now),
+    ).bind(paymentId, userId, landId, caretakerInfo.id, appliedAmount, method, referenceNote, xpEarned, now),
 
-    c.env.DB.prepare(`UPDATE lands SET paid_amount = ?, updated_at = ? WHERE id = ? AND user_id = ?`).bind(
+    c.env.DB.prepare(`UPDATE lands SET paid_amount = ?, due_date = ?, updated_at = ? WHERE id = ? AND user_id = ?`).bind(
       newPaidAmount,
+      nextDueDate,
       now,
       landId,
       userId
@@ -149,13 +191,11 @@ paymentRoutes.post('/', async (c) => {
 
     c.env.DB.prepare(
       `UPDATE land_owners SET paid_amount = paid_amount + ? WHERE land_id = ? AND caretaker_id = ?`
-    ).bind(amount, landId, caretakerInfo.id),
+    ).bind(appliedAmount, landId, caretakerInfo.id),
 
-    c.env.DB.prepare(`UPDATE users SET xp = ?, world_level = ?, streak_days = streak_days + 1 WHERE id = ?`).bind(
-      levelUpdate.xp,
-      levelUpdate.worldLevel,
-      userId
-    ),
+    c.env.DB.prepare(
+      `UPDATE users SET xp = ?, lifetime_xp = ?, world_level = ?, streak_days = ?, last_payment_date = ? WHERE id = ?`
+    ).bind(levelUpdate.xp, levelUpdate.lifetimeXp, levelUpdate.worldLevel, nextStreak, todayDate, userId),
   ];
 
   // Auto-unlock level-gated landmarks if user leveled up
@@ -215,7 +255,7 @@ paymentRoutes.post('/', async (c) => {
         userId,
         landId,
         `${land.name} reached Stage ${nextStage.stage} · ${nextStage.label}!`,
-        `Logged ₱${amount.toLocaleString('en-US')} via ${method} (+${xpEarned} XP). Progress is now ${nextStage.percent}%.`,
+        `Logged ₱${appliedAmount.toLocaleString('en-US')} via ${method} (+${xpEarned} XP). Progress is now ${nextStage.percent}%.`,
         `/lands/${landId}`,
         now
       )
@@ -229,7 +269,7 @@ paymentRoutes.post('/', async (c) => {
         crypto.randomUUID(),
         userId,
         landId,
-        `${caretakerInfo.name} logged ₱${amount.toLocaleString('en-US')} on ${land.name}`,
+        `${caretakerInfo.name} logged ₱${appliedAmount.toLocaleString('en-US')} on ${land.name}`,
         `Applied via ${method} (+${xpEarned} XP).`,
         caretakerInfo.initials,
         `/lands/${landId}`,
@@ -252,7 +292,7 @@ paymentRoutes.post('/', async (c) => {
         caretakerId: caretakerInfo.id,
         caretakerName: caretakerInfo.is_self === 1 ? 'You' : caretakerInfo.name,
         caretakerInitials: caretakerInfo.initials,
-        amount,
+        amount: appliedAmount,
         method,
         referenceNote,
         xpEarned,
@@ -262,9 +302,11 @@ paymentRoutes.post('/', async (c) => {
       land: updatedLand,
       worldProgress: {
         xp: levelUpdate.xp,
+        lifetimeXp: levelUpdate.lifetimeXp,
         worldLevel: levelUpdate.worldLevel,
         nextLevelXp: levelUpdate.nextLevelXp,
         xpEarned,
+        appliedAmount,
         stageUpgraded: nextStage.stage > previousStage.stage,
         previousStage: previousStage.stage,
         newStage: nextStage.stage,
@@ -272,4 +314,86 @@ paymentRoutes.post('/', async (c) => {
     },
     201
   );
+});
+
+paymentRoutes.delete('/:id', async (c) => {
+  const userId = c.get('userId');
+  const paymentId = c.req.param('id');
+
+  const payment = await c.env.DB.prepare(
+    `SELECT id, land_id, caretaker_id, amount, xp_earned FROM payments WHERE id = ? AND user_id = ?`
+  )
+    .bind(paymentId, userId)
+    .first<{ id: string; land_id: string; caretaker_id: string; amount: number; xp_earned: number }>();
+
+  if (!payment) return c.json({ error: 'Payment not found' }, 404);
+
+  const [land, user] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT id, total_amount, paid_amount, plan_type, monthly_due, term_months, due_date, first_due_date, billing_day
+       FROM lands WHERE id = ? AND user_id = ?`
+    )
+      .bind(payment.land_id, userId)
+      .first<{
+        id: string;
+        total_amount: number;
+        paid_amount: number;
+        plan_type: string;
+        monthly_due: number;
+        term_months: number;
+        due_date: string;
+        first_due_date: string;
+        billing_day: number;
+      }>(),
+    c.env.DB.prepare(`SELECT xp, lifetime_xp, world_level FROM users WHERE id = ?`)
+      .bind(userId)
+      .first<{ xp: number; lifetime_xp: number; world_level: number }>(),
+  ]);
+
+  const now = new Date().toISOString();
+  const statements: D1PreparedStatement[] = [
+    c.env.DB.prepare(`DELETE FROM payments WHERE id = ? AND user_id = ?`).bind(paymentId, userId),
+  ];
+
+  if (land) {
+    const newPaid = Math.max(0, land.paid_amount - payment.amount);
+    const nextDue = resolveNextUnpaidDueDate({
+      planType: land.plan_type || 'loan',
+      totalAmount: land.total_amount,
+      paidAmount: newPaid,
+      monthlyDue: land.monthly_due,
+      termMonths: land.term_months || 1,
+      firstDueDate: land.first_due_date || land.due_date,
+      billingDay: land.billing_day || 5,
+    });
+    statements.push(
+      c.env.DB.prepare(`UPDATE lands SET paid_amount = ?, due_date = ?, updated_at = ? WHERE id = ? AND user_id = ?`).bind(
+        newPaid,
+        nextDue,
+        now,
+        land.id,
+        userId
+      ),
+      c.env.DB.prepare(
+        `UPDATE land_owners SET paid_amount = MAX(0, paid_amount - ?) WHERE land_id = ? AND caretaker_id = ?`
+      ).bind(payment.amount, land.id, payment.caretaker_id)
+    );
+  }
+
+  if (user) {
+    const nextXp = Math.max(0, user.xp - payment.xp_earned);
+    const nextLifetimeXp = Math.max(0, (user.lifetime_xp ?? user.xp) - payment.xp_earned);
+    const nextLevel = Math.max(1, Math.floor(nextLifetimeXp / XP_PER_LEVEL) + 1);
+    statements.push(
+      c.env.DB.prepare(`UPDATE users SET xp = ?, lifetime_xp = ?, world_level = ? WHERE id = ?`).bind(
+        nextXp,
+        nextLifetimeXp,
+        nextLevel,
+        userId
+      )
+    );
+  }
+
+  await c.env.DB.batch(statements);
+  return c.json({ deleted: true, id: paymentId });
 });

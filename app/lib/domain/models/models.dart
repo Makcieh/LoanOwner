@@ -1,3 +1,8 @@
+import 'dart:math' as math;
+import 'installment_plan.dart';
+
+export 'installment_plan.dart';
+
 class StageSnapshot {
   const StageSnapshot({
     required this.stage,
@@ -42,28 +47,46 @@ class UserProfile {
     required this.initials,
     required this.email,
     required this.xp,
+    this.lifetimeXp = 0,
     required this.worldLevel,
     required this.nextLevelXp,
     required this.streakDays,
+    this.lastPaymentDate,
   });
 
   final String id;
   final String fullName;
   final String initials;
   final String email;
+  /// Spendable XP available in the World Upgrades shop.
   final int xp;
+  /// Cumulative XP earned across the account (drives World Level so spending XP never regresses progress).
+  final int lifetimeXp;
   final int worldLevel;
   final int nextLevelXp;
   final int streakDays;
+  final String? lastPaymentDate;
+
+  int get effectiveLifetimeXp =>
+      math.max(lifetimeXp, math.max(xp, (worldLevel - 1) * kXpPerLevel));
+  int get currentLevelFloorXp => math.max(0, worldLevel - 1) * kXpPerLevel;
+  int get currentLevelSpanXp => math.max(1, nextLevelXp - currentLevelFloorXp);
+  int get levelProgressXp =>
+      (effectiveLifetimeXp - currentLevelFloorXp).clamp(0, currentLevelSpanXp);
+  double get levelProgressFraction =>
+      (levelProgressXp / currentLevelSpanXp).clamp(0.0, 1.0);
+  int get xpToNextLevel => math.max(0, nextLevelXp - effectiveLifetimeXp);
 
   UserProfile copyWith({
     String? fullName,
     String? initials,
     String? email,
     int? xp,
+    int? lifetimeXp,
     int? worldLevel,
     int? nextLevelXp,
     int? streakDays,
+    String? lastPaymentDate,
   }) {
     return UserProfile(
       id: id,
@@ -71,22 +94,46 @@ class UserProfile {
       initials: initials ?? this.initials,
       email: email ?? this.email,
       xp: xp ?? this.xp,
+      lifetimeXp: lifetimeXp ?? this.lifetimeXp,
       worldLevel: worldLevel ?? this.worldLevel,
       nextLevelXp: nextLevelXp ?? this.nextLevelXp,
       streakDays: streakDays ?? this.streakDays,
+      lastPaymentDate: lastPaymentDate ?? this.lastPaymentDate,
     );
   }
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'fullName': fullName,
+        'initials': initials,
+        'email': email,
+        'xp': xp,
+        'lifetimeXp': effectiveLifetimeXp,
+        'worldLevel': worldLevel,
+        'nextLevelXp': nextLevelXp,
+        'streakDays': streakDays,
+        'lastPaymentDate': lastPaymentDate,
+      };
+
   factory UserProfile.fromJson(Map<String, dynamic> json) {
+    final xp = (json['xp'] as num?)?.toInt() ?? 0;
+    final worldLevel = (json['worldLevel'] as num?)?.toInt() ?? 1;
+    final rawLifetime = (json['lifetimeXp'] as num?)?.toInt();
+    final lifetimeXp = math.max(
+      rawLifetime ?? xp,
+      (worldLevel - 1) * kXpPerLevel,
+    );
     return UserProfile(
       id: json['id'] as String? ?? '',
       fullName: json['fullName'] as String? ?? 'LoanOwner',
       initials: json['initials'] as String? ?? 'LO',
       email: json['email'] as String? ?? '',
-      xp: (json['xp'] as num?)?.toInt() ?? 0,
-      worldLevel: (json['worldLevel'] as num?)?.toInt() ?? 1,
-      nextLevelXp: (json['nextLevelXp'] as num?)?.toInt() ?? 500,
+      xp: xp,
+      lifetimeXp: lifetimeXp,
+      worldLevel: worldLevel,
+      nextLevelXp: (json['nextLevelXp'] as num?)?.toInt() ?? worldLevel * kXpPerLevel,
       streakDays: (json['streakDays'] as num?)?.toInt() ?? 0,
+      lastPaymentDate: json['lastPaymentDate'] as String?,
     );
   }
 }
@@ -159,21 +206,161 @@ class LandProduct {
     required this.id,
     required this.name,
     required this.amount,
+    this.caretakerId,
+    this.caretakerName = 'You',
+    this.caretakerInitials = 'YO',
+    this.caretakerAvatarKey = 'farmer',
+    this.caretakerColorTone = 'primary',
+    this.termMonths = 1,
+    this.interestRate = 0,
+    this.processingFeeRate = 0,
+    this.isZeroInterest = false,
+    this.monthlyDue = 0,
+    this.totalAmount = 0,
+    this.shopName = '',
+    this.shippingFee = 0,
+    this.voucherDiscount = 0,
+    this.dueDate = '',
+    this.createdAt = '',
   });
 
   final String id;
   final String name;
   final int amount;
+  final String? caretakerId;
+  final String caretakerName;
+  final String caretakerInitials;
+  final String caretakerAvatarKey;
+  final String caretakerColorTone;
+  final int termMonths;
+  final double interestRate;
+  final double processingFeeRate;
+  final bool isZeroInterest;
+  final int monthlyDue;
+  final int totalAmount;
+  final String shopName;
+  final int shippingFee;
+  final int voucherDiscount;
+  final String dueDate;
+  final String createdAt;
 
-  factory LandProduct.fromJson(Map<String, dynamic> json) {
+  int get effectiveTotalAmount => totalAmount > 0 ? totalAmount : amount;
+  int get effectiveTermMonths => termMonths.clamp(1, 120);
+  int get effectiveMonthlyDue => monthlyDue > 0
+      ? monthlyDue
+      : (effectiveTotalAmount > 0 ? (effectiveTotalAmount / effectiveTermMonths).ceil() : 0);
+
+  LandProduct copyWith({
+    String? id,
+    String? name,
+    int? amount,
+    String? caretakerId,
+    String? caretakerName,
+    String? caretakerInitials,
+    String? caretakerAvatarKey,
+    String? caretakerColorTone,
+    int? termMonths,
+    double? interestRate,
+    double? processingFeeRate,
+    bool? isZeroInterest,
+    int? monthlyDue,
+    int? totalAmount,
+    String? shopName,
+    int? shippingFee,
+    int? voucherDiscount,
+    String? dueDate,
+    String? createdAt,
+  }) {
     return LandProduct(
-      id: json['id'] as String? ?? '',
-      name: json['name'] as String? ?? '',
-      amount: (json['amount'] as num?)?.toInt() ?? 0,
+      id: id ?? this.id,
+      name: name ?? this.name,
+      amount: amount ?? this.amount,
+      caretakerId: caretakerId ?? this.caretakerId,
+      caretakerName: caretakerName ?? this.caretakerName,
+      caretakerInitials: caretakerInitials ?? this.caretakerInitials,
+      caretakerAvatarKey: caretakerAvatarKey ?? this.caretakerAvatarKey,
+      caretakerColorTone: caretakerColorTone ?? this.caretakerColorTone,
+      termMonths: termMonths ?? this.termMonths,
+      interestRate: interestRate ?? this.interestRate,
+      processingFeeRate: processingFeeRate ?? this.processingFeeRate,
+      isZeroInterest: isZeroInterest ?? this.isZeroInterest,
+      monthlyDue: monthlyDue ?? this.monthlyDue,
+      totalAmount: totalAmount ?? this.totalAmount,
+      shopName: shopName ?? this.shopName,
+      shippingFee: shippingFee ?? this.shippingFee,
+      voucherDiscount: voucherDiscount ?? this.voucherDiscount,
+      dueDate: dueDate ?? this.dueDate,
+      createdAt: createdAt ?? this.createdAt,
     );
   }
 
-  Map<String, dynamic> toJson() => {'name': name, 'amount': amount};
+  factory LandProduct.fromJson(Map<String, dynamic> json) {
+    final amount = (json['amount'] as num?)?.toInt() ?? 0;
+    final total = (json['totalAmount'] as num?)?.toInt() ?? 0;
+    final term = ((json['termMonths'] as num?)?.toInt() ?? 1).clamp(1, 120);
+    final effectiveTotal = total > 0 ? total : amount;
+    final monthly = (json['monthlyDue'] as num?)?.toInt() ??
+        (effectiveTotal > 0 ? (effectiveTotal / term).ceil() : 0);
+    return LandProduct(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      amount: amount,
+      caretakerId: json['caretakerId'] as String?,
+      caretakerName: json['caretakerName'] as String? ?? 'You',
+      caretakerInitials: json['caretakerInitials'] as String? ?? 'YO',
+      caretakerAvatarKey: json['caretakerAvatarKey'] as String? ?? 'farmer',
+      caretakerColorTone: json['caretakerColorTone'] as String? ?? 'primary',
+      termMonths: term,
+      interestRate: (json['interestRate'] as num?)?.toDouble() ?? 0,
+      processingFeeRate: (json['processingFeeRate'] as num?)?.toDouble() ?? 0,
+      isZeroInterest: json['isZeroInterest'] as bool? ?? false,
+      monthlyDue: monthly,
+      totalAmount: effectiveTotal,
+      shopName: json['shopName'] as String? ?? '',
+      shippingFee: (json['shippingFee'] as num?)?.toInt() ?? 0,
+      voucherDiscount: (json['voucherDiscount'] as num?)?.toInt() ?? 0,
+      dueDate: json['dueDate'] as String? ?? '',
+      createdAt: json['createdAt'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toApiJson() => {
+        'name': name,
+        'amount': amount,
+        if (caretakerId != null && caretakerId!.isNotEmpty) 'caretakerId': caretakerId,
+        'termMonths': effectiveTermMonths,
+        'interestRate': interestRate,
+        'processingFeeRate': processingFeeRate,
+        'isZeroInterest': isZeroInterest,
+        'monthlyDue': effectiveMonthlyDue,
+        'totalAmount': effectiveTotalAmount,
+        'shopName': shopName,
+        'shippingFee': shippingFee,
+        'voucherDiscount': voucherDiscount,
+        if (dueDate.isNotEmpty) 'dueDate': dueDate,
+      };
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'amount': amount,
+        'caretakerId': caretakerId,
+        'caretakerName': caretakerName,
+        'caretakerInitials': caretakerInitials,
+        'caretakerAvatarKey': caretakerAvatarKey,
+        'caretakerColorTone': caretakerColorTone,
+        'termMonths': effectiveTermMonths,
+        'interestRate': interestRate,
+        'processingFeeRate': processingFeeRate,
+        'isZeroInterest': isZeroInterest,
+        'monthlyDue': effectiveMonthlyDue,
+        'totalAmount': effectiveTotalAmount,
+        'shopName': shopName,
+        'shippingFee': shippingFee,
+        'voucherDiscount': voucherDiscount,
+        'dueDate': dueDate,
+        'createdAt': createdAt,
+      };
 }
 
 class LandOwnerShare {
@@ -204,20 +391,41 @@ class LandOwnerShare {
   int get progressPercent =>
       shareAmount > 0 ? ((paidAmount / shareAmount) * 100).round().clamp(0, 100) : 0;
 
-  LandOwnerShare copyWith({int? shareAmount, int? paidAmount}) {
+  LandOwnerShare copyWith({
+    String? name,
+    String? initials,
+    String? roleLabel,
+    String? avatarKey,
+    String? colorTone,
+    int? shareAmount,
+    int? paidAmount,
+  }) {
     return LandOwnerShare(
       id: id,
       caretakerId: caretakerId,
-      name: name,
-      initials: initials,
-      roleLabel: roleLabel,
-      avatarKey: avatarKey,
-      colorTone: colorTone,
+      name: name ?? this.name,
+      initials: initials ?? this.initials,
+      roleLabel: roleLabel ?? this.roleLabel,
+      avatarKey: avatarKey ?? this.avatarKey,
+      colorTone: colorTone ?? this.colorTone,
       isSelf: isSelf,
       shareAmount: shareAmount ?? this.shareAmount,
       paidAmount: paidAmount ?? this.paidAmount,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'caretakerId': caretakerId,
+        'name': name,
+        'initials': initials,
+        'roleLabel': roleLabel,
+        'avatarKey': avatarKey,
+        'colorTone': colorTone,
+        'isSelf': isSelf,
+        'shareAmount': shareAmount,
+        'paidAmount': paidAmount,
+      };
 
   factory LandOwnerShare.fromJson(Map<String, dynamic> json) {
     return LandOwnerShare(
@@ -241,14 +449,29 @@ class LandPlot {
     required this.name,
     required this.purpose,
     required this.category,
+    this.planType = 'loan',
     required this.structureType,
     required this.totalAmount,
+    this.principalAmount = 0,
     required this.paidAmount,
     required this.remainingAmount,
+    this.termMonths = 1,
+    this.paidInstallments = 0,
     required this.monthlyDue,
     required this.interestRate,
+    this.processingFeeRate = 0,
+    this.processingFeeMode = 'none',
+    this.billingDay = 5,
+    this.isZeroInterest = false,
+    this.shippingFee = 0,
+    this.voucherDiscount = 0,
+    this.shopName = '',
+    this.lateFeeRate = 0,
+    this.monthlyDueOverride = false,
     required this.dueDate,
+    this.firstDueDate = '',
     required this.dueDateLabel,
+    this.statementDate,
     required this.stage,
     required this.stageLabel,
     required this.progressPercent,
@@ -261,14 +484,29 @@ class LandPlot {
   final String name;
   final String purpose;
   final String category; // my_lands | shared | savings
+  final String planType; // loan | spaylater | savings
   final String structureType; // farm | house | hotel | orchard
   final int totalAmount;
+  final int principalAmount;
   final int paidAmount;
   final int remainingAmount;
+  final int termMonths;
+  final int paidInstallments;
   final int monthlyDue;
   final double interestRate;
+  final double processingFeeRate;
+  final String processingFeeMode; // none | added | deducted
+  final int billingDay;
+  final int shippingFee;
+  final int voucherDiscount;
+  final String shopName;
+  final double lateFeeRate;
+  final bool isZeroInterest;
+  final bool monthlyDueOverride;
   final String dueDate;
+  final String firstDueDate;
   final String dueDateLabel;
+  final String? statementDate;
   final int stage;
   final String stageLabel;
   final int progressPercent;
@@ -276,57 +514,220 @@ class LandPlot {
   final List<LandOwnerShare> owners;
   final List<LandProduct> products;
 
-  bool get isSavings => category == 'savings';
-  bool get isDone => progressPercent >= 100;
+  bool get isSavings => planType == 'savings' || category == 'savings';
+  bool get isSpayLater => planType == 'spaylater';
+  bool get isLoan => !isSavings && !isSpayLater;
+  bool get isDone => progressPercent >= 100 || remainingAmount <= 0;
+
+  int get effectivePrincipal => principalAmount > 0 ? principalAmount : totalAmount;
+  String get effectiveFirstDueDate => firstDueDate.isNotEmpty ? firstDueDate : dueDate;
+  int get nextInstallmentDue =>
+      monthlyDue > 0 ? math.min(monthlyDue, remainingAmount) : remainingAmount;
+  int get processingFeeAmount => processingFeeMode == 'none'
+      ? 0
+      : (effectivePrincipal * (processingFeeRate / 100.0)).round();
+  int get addedFeeAmount => processingFeeMode == 'added' ? processingFeeAmount : 0;
+  int get netDisbursed => isLoan && processingFeeMode == 'deducted'
+      ? math.max(0, effectivePrincipal - processingFeeAmount)
+      : effectivePrincipal;
+  int get totalInterestAmount => isSavings
+      ? 0
+      : math.max(0, totalAmount - effectivePrincipal - addedFeeAmount);
+
+  List<InstallmentScheduleEntry> get schedule => InstallmentCalculator.buildSchedule(
+        planType: planType,
+        totalAmount: totalAmount,
+        paidAmount: paidAmount,
+        monthlyDue: monthlyDue,
+        termMonths: termMonths,
+        firstDueDate: effectiveFirstDueDate,
+        billingDay: billingDay,
+      );
+
+  int get computedPaidInstallments => schedule.where((r) => r.isPaid).length;
+
+  String? get computedStatementDate {
+    if (!isSpayLater) return null;
+    if (statementDate != null && statementDate!.isNotEmpty) return statementDate;
+    final due = InstallmentCalculator.parseDate(dueDate);
+    return InstallmentCalculator.toIsoDate(
+      InstallmentCalculator.subtractDays(due, kSpayLaterStatementOffsetDays),
+    );
+  }
 
   LandPlot copyWith({
+    String? name,
+    String? purpose,
+    String? category,
+    String? planType,
+    String? structureType,
     int? paidAmount,
     int? totalAmount,
-    String? category,
+    int? principalAmount,
+    int? termMonths,
+    int? monthlyDue,
+    double? interestRate,
+    double? processingFeeRate,
+    String? processingFeeMode,
+    int? billingDay,
+    bool? isZeroInterest,
+    int? shippingFee,
+    int? voucherDiscount,
+    String? shopName,
+    double? lateFeeRate,
+    bool? monthlyDueOverride,
+    String? dueDate,
+    String? firstDueDate,
+    String? dueDateLabel,
+    String? statementDate,
     List<LandOwnerShare>? owners,
+    List<LandProduct>? products,
   }) {
-    final nextTotal = totalAmount ?? this.totalAmount;
+    final nextTotal = math.max(1, totalAmount ?? this.totalAmount);
     final nextPaid = (paidAmount ?? this.paidAmount).clamp(0, nextTotal);
+    final nextPlanType = planType ?? this.planType;
+    final nextCategory = category ?? this.category;
+    final nextIsSavings = nextPlanType == 'savings' || nextCategory == 'savings';
+    final nextTerm = (termMonths ?? this.termMonths).clamp(1, 120);
+    final nextMonthly = monthlyDue ?? this.monthlyDue;
+    final nextDue = dueDate ?? this.dueDate;
+    final nextFirstDue = firstDueDate ?? (this.firstDueDate.isNotEmpty ? this.firstDueDate : nextDue);
+    final nextBillingDay = (billingDay ?? this.billingDay).clamp(1, 31);
     final stageInfo = StageSnapshot.compute(nextPaid, nextTotal);
-    return LandPlot(
-      id: id,
-      name: name,
-      purpose: purpose,
-      category: category ?? this.category,
-      structureType: structureType,
+    final paidInst = InstallmentCalculator.buildSchedule(
+      planType: nextPlanType,
       totalAmount: nextTotal,
       paidAmount: nextPaid,
-      remainingAmount: (nextTotal - nextPaid).clamp(0, nextTotal),
-      monthlyDue: monthlyDue,
-      interestRate: interestRate,
-      dueDate: dueDate,
-      dueDateLabel: isSavings && stageInfo.percent >= 100 ? 'Goal' : dueDateLabel,
+      monthlyDue: nextMonthly,
+      termMonths: nextTerm,
+      firstDueDate: nextFirstDue,
+      billingDay: nextBillingDay,
+    ).where((r) => r.isPaid).length;
+    final resolvedDueLabel = dueDateLabel ??
+        (nextIsSavings && stageInfo.percent >= 100 ? 'Goal' : this.dueDateLabel);
+    final resolvedStmt = nextPlanType == 'spaylater'
+        ? (statementDate ??
+            InstallmentCalculator.toIsoDate(
+              InstallmentCalculator.subtractDays(
+                InstallmentCalculator.parseDate(nextDue),
+                kSpayLaterStatementOffsetDays,
+              ),
+            ))
+        : null;
+
+    return LandPlot(
+      id: id,
+      name: name ?? this.name,
+      purpose: purpose ?? this.purpose,
+      category: nextCategory,
+      planType: nextPlanType,
+      structureType: structureType ?? this.structureType,
+      totalAmount: nextTotal,
+      principalAmount: principalAmount ?? this.principalAmount,
+      paidAmount: nextPaid,
+      remainingAmount: math.max(0, nextTotal - nextPaid),
+      termMonths: nextTerm,
+      paidInstallments: paidInst,
+      monthlyDue: nextMonthly,
+      interestRate: interestRate ?? this.interestRate,
+      processingFeeRate: processingFeeRate ?? this.processingFeeRate,
+      processingFeeMode: processingFeeMode ?? this.processingFeeMode,
+      billingDay: nextBillingDay,
+      isZeroInterest: isZeroInterest ?? this.isZeroInterest,
+      shippingFee: shippingFee ?? this.shippingFee,
+      voucherDiscount: voucherDiscount ?? this.voucherDiscount,
+      shopName: shopName ?? this.shopName,
+      lateFeeRate: lateFeeRate ?? this.lateFeeRate,
+      monthlyDueOverride: monthlyDueOverride ?? this.monthlyDueOverride,
+      dueDate: nextDue,
+      firstDueDate: nextFirstDue,
+      dueDateLabel: resolvedDueLabel,
+      statementDate: resolvedStmt,
       stage: stageInfo.stage,
       stageLabel: stageInfo.label,
       progressPercent: stageInfo.percent,
       level: stageInfo.level,
       owners: owners ?? this.owners,
-      products: products,
+      products: products ?? this.products,
     );
   }
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'purpose': purpose,
+        'category': category,
+        'planType': planType,
+        'structureType': structureType,
+        'totalAmount': totalAmount,
+        'principalAmount': effectivePrincipal,
+        'paidAmount': paidAmount,
+        'remainingAmount': remainingAmount,
+        'termMonths': termMonths,
+        'paidInstallments': computedPaidInstallments,
+        'monthlyDue': monthlyDue,
+        'interestRate': interestRate,
+        'processingFeeRate': processingFeeRate,
+        'processingFeeMode': processingFeeMode,
+        'billingDay': billingDay,
+        'isZeroInterest': isZeroInterest,
+        'shippingFee': shippingFee,
+        'voucherDiscount': voucherDiscount,
+        'shopName': shopName,
+        'lateFeeRate': lateFeeRate,
+        'monthlyDueOverride': monthlyDueOverride,
+        'dueDate': dueDate,
+        'firstDueDate': effectiveFirstDueDate,
+        'dueDateLabel': dueDateLabel,
+        'statementDate': computedStatementDate,
+        'stage': stage,
+        'stageLabel': stageLabel,
+        'progressPercent': progressPercent,
+        'level': level,
+        'owners': owners.map((o) => o.toJson()).toList(),
+        'products': products.map((p) => p.toJson()).toList(),
+      };
+
   factory LandPlot.fromJson(Map<String, dynamic> json) {
-    final total = (json['totalAmount'] as num?)?.toInt() ?? 1;
+    final total = math.max(1, (json['totalAmount'] as num?)?.toInt() ?? 1);
     final paid = (json['paidAmount'] as num?)?.toInt() ?? 0;
+    final category = json['category'] as String? ?? 'my_lands';
+    final planType = json['planType'] as String? ??
+        (category == 'savings' ? 'savings' : 'loan');
+    final dueDate = json['dueDate'] as String? ?? '';
+    final firstDueDate = (json['firstDueDate'] as String?)?.isNotEmpty == true
+        ? json['firstDueDate'] as String
+        : dueDate;
+    final parsedDay = InstallmentCalculator.parseDate(firstDueDate).day;
     final computed = StageSnapshot.compute(paid, total);
     return LandPlot(
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? '',
       purpose: json['purpose'] as String? ?? 'General Loan',
-      category: json['category'] as String? ?? 'my_lands',
-      structureType: json['structureType'] as String? ?? 'farm',
+      category: category,
+      planType: planType,
+      structureType: planType == 'spaylater' ? 'spaylater' : (json['structureType'] as String? ?? 'farm'),
       totalAmount: total,
+      principalAmount: (json['principalAmount'] as num?)?.toInt() ?? total,
       paidAmount: paid,
-      remainingAmount: (json['remainingAmount'] as num?)?.toInt() ?? (total - paid).clamp(0, total),
+      remainingAmount: (json['remainingAmount'] as num?)?.toInt() ?? math.max(0, total - paid),
+      termMonths: ((json['termMonths'] as num?)?.toInt() ?? 1).clamp(1, 120),
+      paidInstallments: (json['paidInstallments'] as num?)?.toInt() ?? 0,
       monthlyDue: (json['monthlyDue'] as num?)?.toInt() ?? 0,
       interestRate: (json['interestRate'] as num?)?.toDouble() ?? 0,
-      dueDate: json['dueDate'] as String? ?? '',
+      processingFeeRate: (json['processingFeeRate'] as num?)?.toDouble() ?? 0,
+      processingFeeMode: json['processingFeeMode'] as String? ?? 'none',
+      billingDay: ((json['billingDay'] as num?)?.toInt() ?? parsedDay).clamp(1, 31),
+      isZeroInterest: json['isZeroInterest'] as bool? ?? false,
+      shippingFee: (json['shippingFee'] as num?)?.toInt() ?? 0,
+      voucherDiscount: (json['voucherDiscount'] as num?)?.toInt() ?? 0,
+      shopName: json['shopName'] as String? ?? '',
+      lateFeeRate: (json['lateFeeRate'] as num?)?.toDouble() ?? 0,
+      monthlyDueOverride: json['monthlyDueOverride'] as bool? ?? false,
+      dueDate: dueDate,
+      firstDueDate: firstDueDate,
       dueDateLabel: json['dueDateLabel'] as String? ?? '',
+      statementDate: json['statementDate'] as String?,
       stage: (json['stage'] as num?)?.toInt() ?? computed.stage,
       stageLabel: json['stageLabel'] as String? ?? computed.label,
       progressPercent: (json['progressPercent'] as num?)?.toInt() ?? computed.percent,
@@ -373,6 +774,22 @@ class PaymentRecord {
   final int xpEarned;
   final String paidAt;
   final String dateLabel;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'landId': landId,
+        'landName': landName,
+        'caretakerId': caretakerId,
+        'caretakerName': caretakerName,
+        'caretakerInitials': caretakerInitials,
+        'isSelf': isSelf,
+        'amount': amount,
+        'method': method,
+        'referenceNote': referenceNote,
+        'xpEarned': xpEarned,
+        'paidAt': paidAt,
+        'dateLabel': dateLabel,
+      };
 
   factory PaymentRecord.fromJson(Map<String, dynamic> json) {
     return PaymentRecord(
@@ -427,6 +844,51 @@ class Caretaker {
   final int totalShare;
   final int totalPaid;
   final int progressPercent;
+
+  Caretaker copyWith({
+    String? name,
+    String? rawName,
+    String? initials,
+    String? roleTitle,
+    String? avatarKey,
+    String? colorTone,
+  }) {
+    return Caretaker(
+      id: id,
+      name: name ?? this.name,
+      rawName: rawName ?? this.rawName,
+      initials: initials ?? this.initials,
+      roleTitle: roleTitle ?? this.roleTitle,
+      avatarKey: avatarKey ?? this.avatarKey,
+      colorTone: colorTone ?? this.colorTone,
+      isSelf: isSelf,
+      landsCount: landsCount,
+      primaryLandId: primaryLandId,
+      primaryLandName: primaryLandName,
+      primaryLandCategory: primaryLandCategory,
+      totalShare: totalShare,
+      totalPaid: totalPaid,
+      progressPercent: progressPercent,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'rawName': rawName,
+        'initials': initials,
+        'roleTitle': roleTitle,
+        'avatarKey': avatarKey,
+        'colorTone': colorTone,
+        'isSelf': isSelf,
+        'landsCount': landsCount,
+        'primaryLandId': primaryLandId,
+        'primaryLandName': primaryLandName,
+        'primaryLandCategory': primaryLandCategory,
+        'totalShare': totalShare,
+        'totalPaid': totalPaid,
+        'progressPercent': progressPercent,
+      };
 
   factory Caretaker.fromJson(Map<String, dynamic> json) {
     return Caretaker(
@@ -538,6 +1000,22 @@ class QuestItem {
     );
   }
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'landId': landId,
+        'title': title,
+        'description': description,
+        'iconKey': iconKey,
+        'xpReward': xpReward,
+        'currentProgress': currentProgress,
+        'targetProgress': targetProgress,
+        'progressUnit': progressUnit,
+        'dueLabel': dueLabel,
+        'status': status,
+        'actionLabel': actionLabel,
+        'actionRoute': actionRoute,
+      };
+
   factory QuestItem.fromJson(Map<String, dynamic> json) {
     return QuestItem(
       id: json['id'] as String? ?? '',
@@ -597,6 +1075,19 @@ class UpgradeItem {
     );
   }
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'slug': slug,
+        'category': category,
+        'title': title,
+        'subtitle': subtitle,
+        'imageKey': imageKey,
+        'xpCost': xpCost,
+        'requiredLevel': requiredLevel,
+        'unlocked': unlocked,
+        'equipped': equipped,
+      };
+
   factory UpgradeItem.fromJson(Map<String, dynamic> json) {
     return UpgradeItem(
       id: json['id'] as String? ?? '',
@@ -624,7 +1115,7 @@ class CalendarEvent {
   });
 
   final int day;
-  final String type; // due | paid
+  final String type; // due | paid | statement
   final String landId;
   final String landName;
   final int amount;
@@ -759,15 +1250,20 @@ class MonthlyInsights {
   final List<LandContribution> contributionsByLand;
 
   factory MonthlyInsights.fromJson(Map<String, dynamic> json) {
+    final now = DateTime.now();
+    const fullMonths = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
     return MonthlyInsights(
-      periodLabel: json['periodLabel'] as String? ?? 'December 2026',
+      periodLabel: json['periodLabel'] as String? ?? '${fullMonths[now.month - 1]} ${now.year}',
       paidInMonth: (json['paidInMonth'] as num?)?.toInt() ?? 0,
       paidInstallmentsCount: (json['paidInstallmentsCount'] as num?)?.toInt() ?? 0,
       savedInMonth: (json['savedInMonth'] as num?)?.toInt() ?? 0,
       monthlyPace: (json['monthlyPace'] as num?)?.toInt() ?? 0,
       paceDeltaPercent: (json['paceDeltaPercent'] as num?)?.toInt() ?? 0,
       remainingDebt: (json['remainingDebt'] as num?)?.toInt() ?? 0,
-      projectedDebtFreeLabel: json['projectedDebtFreeLabel'] as String? ?? 'Mar 2027',
+      projectedDebtFreeLabel: json['projectedDebtFreeLabel'] as String? ?? 'Log a payment',
       trend: (json['trend'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(MonthlyTrendPoint.fromJson)
@@ -829,6 +1325,22 @@ class AppNotification {
     );
   }
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'landId': landId,
+        'category': category,
+        'badgeLabel': badgeLabel,
+        'timeLabel': timeLabel,
+        'title': title,
+        'body': body,
+        'amountLabel': amountLabel,
+        'actorInitials': actorInitials,
+        'iconKey': iconKey,
+        'actionLabel': actionLabel,
+        'actionRoute': actionRoute,
+        'isRead': isRead,
+      };
+
   factory AppNotification.fromJson(Map<String, dynamic> json) {
     return AppNotification(
       id: json['id'] as String? ?? '',
@@ -874,6 +1386,13 @@ class NotificationPreferences {
       systemNotificationsEnabled: systemNotificationsEnabled ?? this.systemNotificationsEnabled,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'notifyDue3Days': notifyDue3Days,
+        'notifyCoOwnerNudge': notifyCoOwnerNudge,
+        'notifyWeeklyStreak': notifyWeeklyStreak,
+        'systemNotificationsEnabled': systemNotificationsEnabled,
+      };
 
   factory NotificationPreferences.fromJson(Map<String, dynamic> json) {
     return NotificationPreferences(

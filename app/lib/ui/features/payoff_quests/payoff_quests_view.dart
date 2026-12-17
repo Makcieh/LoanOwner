@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../../data/repositories/loanowner_controller.dart';
+import '../../../data/services/cloudflare_api_client.dart';
 import '../../../domain/models/models.dart';
 import '../../core/theme/loanowner_theme.dart';
 import '../../core/utils/formatters.dart';
@@ -49,7 +50,8 @@ class _PayoffQuestsViewState extends State<PayoffQuestsView> {
         final useWideLayout = constraints.maxWidth >= 720;
         final cs = Theme.of(context).colorScheme;
         final tt = Theme.of(context).textTheme;
-        final xpLeft = (user.nextLevelXp - user.xp).clamp(0, user.nextLevelXp);
+        final xpLeft = user.xpToNextLevel;
+        final hasSpentXp = user.xp != user.effectiveLifetimeXp;
 
         return Column(
           children: [
@@ -84,20 +86,35 @@ class _PayoffQuestsViewState extends State<PayoffQuestsView> {
                                             children: [
                                               Text('World Level ${user.worldLevel}', style: tt.headlineMedium),
                                               Text(
-                                                '${formatNumber(user.xp)} / ${formatNumber(user.nextLevelXp)} XP',
+                                                '${formatNumber(user.effectiveLifetimeXp)} / ${formatNumber(user.nextLevelXp)} XP',
                                                 style: LoanOwnerTheme.monoMd(context, color: cs.primary),
                                               ),
+                                              if (hasSpentXp)
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: cs.secondaryContainer,
+                                                    borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
+                                                  ),
+                                                  child: Text(
+                                                    '${formatNumber(user.xp)} XP available',
+                                                    style: LoanOwnerTheme.monoSm(
+                                                      context,
+                                                      color: cs.onSecondaryContainer,
+                                                    ),
+                                                  ),
+                                                ),
                                             ],
                                           ),
                                           const SizedBox(height: 10),
                                           OrchardProgressBar(
-                                            value: user.xp / user.nextLevelXp,
+                                            value: user.levelProgressFraction,
                                             color: cs.primary,
                                             height: 12,
                                           ),
                                           const SizedBox(height: 8),
                                           Text(
-                                            '${formatNumber(xpLeft)} XP to Level ${user.worldLevel + 1}',
+                                            '${formatNumber(xpLeft)} XP to Level ${user.worldLevel + 1} (${formatNumber(user.levelProgressXp)} / ${formatNumber(user.currentLevelSpanXp)} this level)',
                                             style: tt.bodySmall,
                                           ),
                                         ],
@@ -118,7 +135,10 @@ class _PayoffQuestsViewState extends State<PayoffQuestsView> {
                                           Column(
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
-                                              Text('${user.streakDays} Days', style: tt.titleLarge),
+                                              Text(
+                                                '${user.streakDays} ${user.streakDays == 1 ? 'Day' : 'Days'}',
+                                                style: tt.titleLarge,
+                                              ),
                                               Text('Payoff streak', style: tt.bodySmall),
                                             ],
                                           ),
@@ -147,7 +167,7 @@ class _PayoffQuestsViewState extends State<PayoffQuestsView> {
                                           children: [
                                             Text('World Level ${user.worldLevel}', style: tt.headlineSmall),
                                             Text(
-                                              '${formatNumber(user.xp)} / ${formatNumber(user.nextLevelXp)} XP',
+                                              '${formatNumber(user.effectiveLifetimeXp)} / ${formatNumber(user.nextLevelXp)} XP${hasSpentXp ? ' · ${formatNumber(user.xp)} to spend' : ''}',
                                               style: LoanOwnerTheme.monoSm(context, color: cs.primary),
                                             ),
                                           ],
@@ -172,7 +192,7 @@ class _PayoffQuestsViewState extends State<PayoffQuestsView> {
                                     ),
                                     const SizedBox(height: 10),
                                     OrchardProgressBar(
-                                      value: user.xp / user.nextLevelXp,
+                                      value: user.levelProgressFraction,
                                       color: cs.primary,
                                     ),
                                     const SizedBox(height: 10),
@@ -330,9 +350,13 @@ class _QuestsHeader extends StatelessWidget {
           ),
           FilledButton.icon(
             onPressed: () => context.go('/create'),
+            style: FilledButton.styleFrom(
+              padding: EdgeInsets.symmetric(horizontal: isDesktop ? 16 : 10, vertical: 10),
+            ),
             icon: const Icon(Icons.add_location_alt, size: 16),
-            label: Text(isDesktop ? 'Claim New Land' : 'Claim Land'),
+            label: Text(isDesktop ? 'Claim New Land' : 'Claim'),
           ),
+          if (!isDesktop) const MobileAccountMenuButton(),
         ],
       ),
     );
@@ -423,11 +447,20 @@ class _QuestCard extends StatelessWidget {
               if (isReady)
                 FilledButton(
                   onPressed: () async {
-                    final xp = await controller.claimQuest(quest.id);
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Claimed +$xp XP from ${quest.title}!')),
-                    );
+                    try {
+                      final xp = await controller.claimQuest(quest.id);
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Claimed +$xp XP from ${quest.title}!')),
+                      );
+                    } catch (e) {
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(e is ApiException ? e.message : 'Unable to claim quest.'),
+                        ),
+                      );
+                    }
                   },
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

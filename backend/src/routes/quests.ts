@@ -10,9 +10,9 @@ questRoutes.get('/', async (c) => {
   const userId = c.get('userId');
 
   const [user, questsRes] = await Promise.all([
-    c.env.DB.prepare(`SELECT xp, world_level, streak_days FROM users WHERE id = ?`)
+    c.env.DB.prepare(`SELECT xp, lifetime_xp, world_level, streak_days FROM users WHERE id = ?`)
       .bind(userId)
-      .first<{ xp: number; world_level: number; streak_days: number }>(),
+      .first<{ xp: number; lifetime_xp: number; world_level: number; streak_days: number }>(),
     c.env.DB.prepare(
       `SELECT id, land_id, title, description, icon_key, xp_reward, current_progress, target_progress, progress_unit, due_label, status, action_label, action_route, claimed_at
        FROM quests WHERE user_id = ?`
@@ -39,12 +39,14 @@ questRoutes.get('/', async (c) => {
   if (!user) return c.json({ error: 'User not found' }, 404);
 
   const nextLevelXp = Math.max(XP_PER_LEVEL, user.world_level * XP_PER_LEVEL);
-  const xpToNextLevel = Math.max(0, nextLevelXp - user.xp);
+  const lifetimeXp = Math.max(user.lifetime_xp ?? 0, user.xp, (user.world_level - 1) * XP_PER_LEVEL);
+  const xpToNextLevel = Math.max(0, nextLevelXp - lifetimeXp);
 
   return c.json({
     worldStats: {
       worldLevel: user.world_level,
       xp: user.xp,
+      lifetimeXp,
       nextLevelXp,
       xpToNextLevel,
       streakDays: user.streak_days,
@@ -78,9 +80,9 @@ questRoutes.post('/:id/claim', async (c) => {
     c.env.DB.prepare(`SELECT id, title, xp_reward, status FROM quests WHERE id = ? AND user_id = ?`)
       .bind(questId, userId)
       .first<{ id: string; title: string; xp_reward: number; status: string }>(),
-    c.env.DB.prepare(`SELECT xp, world_level FROM users WHERE id = ?`)
+    c.env.DB.prepare(`SELECT xp, lifetime_xp, world_level FROM users WHERE id = ?`)
       .bind(userId)
-      .first<{ xp: number; world_level: number }>(),
+      .first<{ xp: number; lifetime_xp: number; world_level: number }>(),
   ]);
 
   if (!quest) return c.json({ error: 'Quest not found' }, 404);
@@ -93,14 +95,15 @@ questRoutes.post('/:id/claim', async (c) => {
   }
 
   const now = new Date().toISOString();
-  const levelUpdate = computeWorldLevelAfterXp(user.world_level, user.xp, quest.xp_reward);
+  const levelUpdate = computeWorldLevelAfterXp(user.world_level, user.xp, user.lifetime_xp ?? user.xp, quest.xp_reward);
 
   const statements: D1PreparedStatement[] = [
     c.env.DB.prepare(
       `UPDATE quests SET status = 'claimed', due_label = ?, action_label = 'Claimed', claimed_at = ? WHERE id = ?`
     ).bind(`Claimed (+${quest.xp_reward} XP)`, now, questId),
-    c.env.DB.prepare(`UPDATE users SET xp = ?, world_level = ? WHERE id = ?`).bind(
+    c.env.DB.prepare(`UPDATE users SET xp = ?, lifetime_xp = ?, world_level = ? WHERE id = ?`).bind(
       levelUpdate.xp,
+      levelUpdate.lifetimeXp,
       levelUpdate.worldLevel,
       userId
     ),
@@ -121,6 +124,7 @@ questRoutes.post('/:id/claim', async (c) => {
     questId,
     xpAwarded: quest.xp_reward,
     xp: levelUpdate.xp,
+    lifetimeXp: levelUpdate.lifetimeXp,
     worldLevel: levelUpdate.worldLevel,
     nextLevelXp: levelUpdate.nextLevelXp,
   });

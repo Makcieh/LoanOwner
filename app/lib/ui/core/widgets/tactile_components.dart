@@ -59,10 +59,13 @@ class OrchardCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final card = Container(
+    final radius = BorderRadius.circular(borderRadius);
+    final inner = Padding(padding: padding, child: child);
+
+    return Container(
       decoration: BoxDecoration(
         color: backgroundColor ?? cs.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(borderRadius),
+        borderRadius: radius,
         border: Border.all(color: borderColor ?? cs.outlineVariant),
         boxShadow: [
           BoxShadow(
@@ -72,17 +75,81 @@ class OrchardCard extends StatelessWidget {
           ),
         ],
       ),
-      child: Padding(padding: padding, child: child),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: onTap == null
+            ? inner
+            : InkWell(
+                onTap: onTap,
+                borderRadius: radius,
+                child: inner,
+              ),
+      ),
     );
+  }
+}
 
-    if (onTap == null) return card;
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(borderRadius),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(borderRadius),
-        child: card,
+class PlanTypeBadge extends StatelessWidget {
+  const PlanTypeBadge({
+    super.key,
+    required this.planType,
+    this.isZeroInterest = false,
+    this.compact = false,
+  });
+
+  final String planType;
+  final bool isZeroInterest;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final (String label, IconData icon, Color bg, Color fg) = switch (planType) {
+      'spaylater' => (
+          isZeroInterest ? 'SPayLater · 0%' : 'SPayLater',
+          Icons.shopping_bag_outlined,
+          cs.primaryContainer.withValues(alpha: 0.2),
+          cs.primary,
+        ),
+      'savings' => (
+          'Savings',
+          Icons.savings_outlined,
+          cs.secondaryContainer.withValues(alpha: 0.75),
+          cs.onSecondaryContainer,
+        ),
+      _ => (
+          'Loan',
+          Icons.account_balance_wallet_outlined,
+          cs.surfaceContainer,
+          cs.onSurfaceVariant,
+        ),
+    };
+
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 7 : 9,
+        vertical: compact ? 2 : 3,
+      ),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: compact ? 11 : 13, color: fg),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: fg,
+                  fontSize: compact ? 10 : 11,
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+        ],
       ),
     );
   }

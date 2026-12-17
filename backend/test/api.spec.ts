@@ -273,4 +273,341 @@ describe('LoanOwner v0.1 Cloudflare Workers + D1 API', () => {
     const delRes = await apiFetch(`/api/lands/${createdJson.land.id}`, { method: 'DELETE' }, token);
     expect(delRes.status).toBe(200);
   }, 15000);
+
+  it('supports SPayLater installments, security checks, lifetime XP, daily streak, and CRUD', async () => {
+    const signupA = await apiFetch('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ fullName: 'User One', email: 'u1@loanowner.app', password: 'password123' }),
+    });
+    const { token: tokenA } = (await signupA.json()) as { token: string };
+
+    const signupB = await apiFetch('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ fullName: 'User Two', email: 'u2@loanowner.app', password: 'password123' }),
+    });
+    const { token: tokenB } = (await signupB.json()) as { token: string };
+    const ownersB = (await (await apiFetch('/api/owners', {}, tokenB)).json()) as {
+      caretakers: Array<{ id: string }>;
+    };
+    const foreignCaretakerId = ownersB.caretakers[0].id;
+
+    // POST /api/lands rejects another user's caretakerId
+    const badOwnerLand = await apiFetch(
+      '/api/lands',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Sneaky Land',
+          totalAmount: 1000,
+          owners: [{ caretakerId: foreignCaretakerId, shareAmount: 1000 }],
+        }),
+      },
+      tokenA
+    );
+    expect(badOwnerLand.status).toBe(404);
+
+    // Create SPayLater 3-month order with 0% promo, shipping, voucher, due on 5th
+    const spayRes = await apiFetch(
+      '/api/lands',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Running Shoes',
+          planType: 'spaylater',
+          purpose: 'Shopping / Items',
+          structureType: 'farm',
+          principalAmount: 3000,
+          totalAmount: 3000,
+          termMonths: 3,
+          monthlyDue: 1000,
+          isZeroInterest: true,
+          shippingFee: 50,
+          voucherDiscount: 150,
+          shopName: 'Shopee Mall',
+          billingDay: 5,
+          dueDate: '2027-01-05',
+          products: [{ name: 'Running Shoes', amount: 3100 }],
+        }),
+      },
+      tokenA
+    );
+    expect(spayRes.status).toBe(201);
+    const spayJson = (await spayRes.json()) as {
+      land: { id: string; planType: string; statementDate: string; termMonths: number; shopName: string };
+    };
+    expect(spayJson.land.planType).toBe('spaylater');
+    expect(spayJson.land.statementDate).toBe('2026-12-26');
+    expect(spayJson.land.termMonths).toBe(3);
+    expect(spayJson.land.shopName).toBe('Shopee Mall');
+
+    // Calendar projects Dec statement (Dec 26) and Jan/Feb/Mar due dates
+    const decCal = (await (await apiFetch('/api/calendar?year=2026&month=12', {}, tokenA)).json()) as {
+      events: Array<{ day: number; type: string }>;
+    };
+    expect(decCal.events.some((e) => e.day === 26 && e.type === 'statement')).toBe(true);
+
+    const febCal = (await (await apiFetch('/api/calendar?year=2027&month=2', {}, tokenA)).json()) as {
+      events: Array<{ day: number; type: string }>;
+      dueTotalInMonth: number;
+    };
+    expect(febCal.events.some((e) => e.day === 5 && e.type === 'due')).toBe(true);
+    expect(febCal.dueTotalInMonth).toBe(1000);
+
+    // Solo savings land is NOT counted as shared in /api/owners
+    await apiFetch(
+      '/api/lands',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Emergency Fund',
+          planType: 'savings',
+          category: 'savings',
+          structureType: 'orchard',
+          totalAmount: 400, // Also tests small amount < 500
+          dueDate: '2027-06-01',
+        }),
+      },
+      tokenA
+    );
+    const ownersA = (await (await apiFetch('/api/owners', {}, tokenA)).json()) as {
+      summary: { sharedLandsCount: number; soloLandsCount: number };
+    };
+    expect(ownersA.summary.sharedLandsCount).toBe(0);
+    expect(ownersA.summary.soloLandsCount).toBe(2);
+
+    // Two payments on the same day only increment streak to 1, and overpayment clamps XP
+    const p1Res = await apiFetch(
+      '/api/payments',
+      {
+        method: 'POST',
+        body: JSON.stringify({ landId: spayJson.land.id, amount: 1000, method: 'ShopeePay' }),
+      },
+      tokenA
+    );
+    expect(p1Res.status).toBe(201);
+    const p1 = (await p1Res.json()) as { payment: { id: string }; land: { dueDate: string } };
+    expect(p1.land.dueDate).toBe('2027-02-05');
+
+    const p2Res = await apiFetch(
+      '/api/payments',
+      {
+        method: 'POST',
+        body: JSON.stringify({ landId: spayJson.land.id, amount: 99999, method: 'ShopeePay' }),
+      },
+      tokenA
+    );
+    expect(p2Res.status).toBe(201);
+    const p2 = (await p2Res.json()) as { worldProgress: { appliedAmount: number; xpEarned: number } };
+    expect(p2.worldProgress.appliedAmount).toBe(2000);
+    expect(p2.worldProgress.xpEarned).toBe(200);
+
+    // Paying an already-completed land fails with 400
+    const p3Res = await apiFetch(
+      '/api/payments',
+      {
+        method: 'POST',
+        body: JSON.stringify({ landId: spayJson.land.id, amount: 100, method: 'Cash' }),
+      },
+      tokenA
+    );
+    expect(p3Res.status).toBe(400);
+
+    const meA = (await (await apiFetch('/api/auth/me', {}, tokenA)).json()) as {
+      user: { streakDays: number; xp: number; lifetimeXp: number };
+    };
+    expect(meA.user.streakDays).toBe(1);
+    expect(meA.user.xp).toBe(300);
+    expect(meA.user.lifetimeXp).toBe(300);
+
+    // Delete p2 reverses balance & due date
+    const delPay = await apiFetch(`/api/payments/${p1.payment.id}`, { method: 'DELETE' }, tokenA);
+    expect(delPay.status).toBe(200);
+
+    // Equipping caretaker upgrade updates self caretaker avatar_key
+    const questsA = (await (await apiFetch('/api/quests', {}, tokenA)).json()) as {
+      quests: Array<{ id: string; status: string }>;
+    };
+    for (const q of questsA.quests.filter((q) => q.status === 'ready')) {
+      await apiFetch(`/api/quests/${q.id}/claim`, { method: 'POST' }, tokenA);
+    }
+    const upgradesA = (await (await apiFetch('/api/upgrades', {}, tokenA)).json()) as {
+      caretakers: Array<{ id: string; slug: string }>;
+    };
+    const builder = upgradesA.caretakers.find((u) => u.slug === 'master-builder')!;
+    const unlockRes = await apiFetch(`/api/upgrades/${builder.id}/unlock`, { method: 'POST' }, tokenA);
+    expect(unlockRes.status).toBe(200);
+    await apiFetch(`/api/upgrades/${builder.id}/equip`, { method: 'POST' }, tokenA);
+
+    const ownersAfterEquip = (await (await apiFetch('/api/owners', {}, tokenA)).json()) as {
+      caretakers: Array<{ isSelf: boolean; avatarKey: string }>;
+    };
+    expect(ownersAfterEquip.caretakers.find((c) => c.isSelf)?.avatarKey).toBe('builder');
+
+    // Lifetime XP stays intact after spending 400 XP
+    const meAfterSpend = (await (await apiFetch('/api/auth/me', {}, tokenA)).json()) as {
+      user: { xp: number; lifetimeXp: number };
+    };
+    expect(meAfterSpend.user.lifetimeXp).toBeGreaterThan(meAfterSpend.user.xp);
+  }, 15000);
+
+  it('merges into a single SPayLater Hub and supports per-person products with auto-totaling', async () => {
+    const signup = await apiFetch('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ fullName: 'Hub Owner', email: 'hub@loanowner.app', password: 'password123' }),
+    });
+    const { token } = (await signup.json()) as { token: string };
+
+    // Invite friend Carlo
+    const inviteRes = await apiFetch(
+      '/api/owners',
+      { method: 'POST', body: JSON.stringify({ name: 'Carlo', roleTitle: 'Friend' }) },
+      token
+    );
+    const { caretaker: carlo } = (await inviteRes.json()) as { caretaker: { id: string } };
+
+    // First SPayLater land uses structureType 'spaylater'
+    const first = await apiFetch(
+      '/api/lands',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'SPayLater Hub',
+          planType: 'spaylater',
+          structureType: 'farm',
+          totalAmount: 3000,
+          principalAmount: 3000,
+          termMonths: 3,
+          monthlyDue: 1000,
+          isZeroInterest: true,
+          billingDay: 5,
+          dueDate: '2027-01-05',
+          products: [{ name: 'Shoes', amount: 3000, termMonths: 3, monthlyDue: 1000, totalAmount: 3000, isZeroInterest: true }],
+        }),
+      },
+      token
+    );
+    expect(first.status).toBe(201);
+    const firstJson = (await first.json()) as { land: { id: string; structureType: string } };
+    expect(firstJson.land.structureType).toBe('spaylater');
+
+    // Second SPayLater POST merges into existing hub instead of creating a duplicate land
+    const second = await apiFetch(
+      '/api/lands',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Keyboard',
+          planType: 'spaylater',
+          totalAmount: 2000,
+          principalAmount: 2000,
+          termMonths: 1,
+          monthlyDue: 2000,
+          dueDate: '2027-01-05',
+        }),
+      },
+      token
+    );
+    expect(second.status).toBe(200);
+    const secondJson = (await second.json()) as { mergedIntoHub: boolean; land: { id: string; totalAmount: number; monthlyDue: number; products: unknown[] } };
+    expect(secondJson.mergedIntoHub).toBe(true);
+    expect(secondJson.land.id).toBe(firstJson.land.id);
+    expect(secondJson.land.totalAmount).toBe(5000);
+    expect(secondJson.land.monthlyDue).toBe(3000);
+    expect(secondJson.land.products).toHaveLength(2);
+
+    // Add friend Carlo's ₱12,000 Tablet (12 mos, ₱1,000/mo) via POST /api/lands/:id/products
+    const addTab = await apiFetch(
+      `/api/lands/${firstJson.land.id}/products`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Tablet',
+          amount: 12000,
+          caretakerId: carlo.id,
+          termMonths: 12,
+          monthlyDue: 1000,
+          totalAmount: 12000,
+          isZeroInterest: true,
+        }),
+      },
+      token
+    );
+    expect(addTab.status).toBe(201);
+    const addTabJson = (await addTab.json()) as {
+      land: {
+        totalAmount: number;
+        monthlyDue: number;
+        category: string;
+        termMonths: number;
+        products: Array<{ id: string; name: string }>;
+        owners: Array<{ caretakerId: string; isSelf: boolean; shareAmount: number }>;
+      };
+    };
+    expect(addTabJson.land.totalAmount).toBe(17000);
+    expect(addTabJson.land.monthlyDue).toBe(4000);
+    expect(addTabJson.land.termMonths).toBe(12);
+    expect(addTabJson.land.category).toBe('shared');
+    expect(addTabJson.land.owners.find((o) => o.caretakerId === carlo.id)?.shareAmount).toBe(12000);
+    expect(addTabJson.land.owners.find((o) => o.isSelf)?.shareAmount).toBe(5000);
+
+    // Deleting Carlo's tablet reverts total & cleans up unpaid co-owner
+    const tabId = addTabJson.land.products.find((p) => p.name === 'Tablet')!.id;
+    const delTab = await apiFetch(`/api/lands/${firstJson.land.id}/products/${tabId}`, { method: 'DELETE' }, token);
+    expect(delTab.status).toBe(200);
+    const delTabJson = (await delTab.json()) as {
+      land: { totalAmount: number; category: string; products: Array<{ id: string }>; owners: Array<{ caretakerId: string }> };
+    };
+    expect(delTabJson.land.totalAmount).toBe(5000);
+    expect(delTabJson.land.category).toBe('my_lands');
+    expect(delTabJson.land.owners.some((o) => o.caretakerId === carlo.id)).toBe(false);
+
+    // Cannot delete the last remaining product on SPayLater Hub
+    await apiFetch(`/api/lands/${firstJson.land.id}/products/${delTabJson.land.products[0].id}`, { method: 'DELETE' }, token);
+    const delLast = await apiFetch(
+      `/api/lands/${firstJson.land.id}/products/${delTabJson.land.products[1].id}`,
+      { method: 'DELETE' },
+      token
+    );
+    expect(delLast.status).toBe(400);
+
+    // SLoan baseline preserved when adding Carlo's tablet share
+    const sloanRes = await apiFetch(
+      '/api/lands',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'SLoan',
+          planType: 'loan',
+          totalAmount: 5000,
+          termMonths: 6,
+          monthlyDue: 834,
+          dueDate: '2027-01-15',
+        }),
+      },
+      token
+    );
+    const { land: sloan } = (await sloanRes.json()) as { land: { id: string } };
+    const sloanAdd = await apiFetch(
+      `/api/lands/${sloan.id}/products`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Friend Tablet',
+          amount: 3000,
+          caretakerId: carlo.id,
+          termMonths: 6,
+          monthlyDue: 500,
+          totalAmount: 3000,
+        }),
+      },
+      token
+    );
+    expect(sloanAdd.status).toBe(201);
+    const sloanAddJson = (await sloanAdd.json()) as {
+      land: { totalAmount: number; products: unknown[]; owners: Array<{ caretakerId: string; shareAmount: number }> };
+    };
+    expect(sloanAddJson.land.totalAmount).toBe(8000);
+    expect(sloanAddJson.land.products).toHaveLength(2);
+    expect(sloanAddJson.land.owners.find((o) => o.caretakerId === carlo.id)?.shareAmount).toBe(3000);
+  }, 15000);
 });

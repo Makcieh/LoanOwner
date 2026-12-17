@@ -1,9 +1,12 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../../data/repositories/loanowner_controller.dart';
+import '../../../data/services/cloudflare_api_client.dart';
 import '../../../domain/models/models.dart';
 import '../../core/theme/loanowner_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/widgets/add_product_dialog.dart';
 import '../../core/widgets/app_shell.dart';
 import '../../core/widgets/floating_land_island.dart';
 import '../../core/widgets/tactile_components.dart';
@@ -18,8 +21,13 @@ class LandDetailView extends StatefulWidget {
 }
 
 class _LandDetailViewState extends State<LandDetailView> {
-  final _amountController = TextEditingController(text: '2500');
+  final _amountController = TextEditingController();
+  String? _initializedForLandId;
+  String? _selectedPayerId;
+  String? _productOwnerFilter;
+  String _selectedMethod = 'GCash';
   bool _submitting = false;
+  bool _showAllSchedule = false;
 
   @override
   void dispose() {
@@ -27,50 +35,300 @@ class _LandDetailViewState extends State<LandDetailView> {
     super.dispose();
   }
 
+  void _syncDefaultsForLand(LandPlot land) {
+    if (_initializedForLandId == land.id) return;
+    _initializedForLandId = land.id;
+    _selectedPayerId = land.owners.where((o) => o.isSelf).firstOrNull?.caretakerId;
+    _productOwnerFilter = null;
+    _selectedMethod = land.isSpayLater ? 'ShopeePay' : 'GCash';
+    if (!land.isDone) {
+      final suggested = land.nextInstallmentDue;
+      _amountController.text = suggested > 0 ? '$suggested' : '';
+    } else {
+      _amountController.clear();
+    }
+  }
+
   Future<void> _submitQuickPayment(LoanOwnerController controller, LandPlot land) async {
     final amount = int.tryParse(_amountController.text.replaceAll(',', '').trim()) ?? 0;
-    if (amount <= 0) return;
+    if (amount <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a payment amount above ₱0.')),
+      );
+      return;
+    }
     setState(() => _submitting = true);
-    final (updated, xp, upgraded) = await controller.logPayment(
-      landId: land.id,
-      amount: amount,
-      method: 'GCash',
-    );
-    if (!mounted) return;
-    setState(() => _submitting = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          upgraded
-              ? 'Logged ${formatPeso(amount)}! +$xp XP · ${updated.name} reached Stage ${updated.stage}!'
-              : 'Logged ${formatPeso(amount)}! Earned +$xp XP.',
+    try {
+      final (updated, xp, upgraded) = await controller.logPayment(
+        landId: land.id,
+        caretakerId: _selectedPayerId,
+        amount: amount,
+        method: _selectedMethod,
+      );
+      if (!mounted) return;
+      final applied = math.min(amount, land.remainingAmount);
+      _amountController.text = updated.isDone ? '' : '${updated.nextInstallmentDue}';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            upgraded
+                ? 'Logged ${formatPeso(applied)}! +$xp XP · ${updated.name} reached Stage ${updated.stage}!'
+                : 'Logged ${formatPeso(applied)}! Earned +$xp XP.',
+          ),
         ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e is ApiException
+          ? e.message
+          : e is StateError
+              ? e.message
+              : 'Unable to log payment right now.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _confirmDeleteLand(LoanOwnerController controller, LandPlot land) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Delete ${land.name}?'),
+        content: const Text(
+          'This removes the land plot, its installment schedule, and its payment records. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            child: const Text('Delete Land'),
+          ),
+        ],
       ),
     );
+    if (confirmed != true || !mounted) return;
+    try {
+      await controller.deleteLand(land.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Deleted ${land.name}.')),
+      );
+      context.go('/');
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is ApiException ? e.message : 'Unable to delete land.')),
+      );
+    }
+  }
+
+  Future<void> _showEditLandDialog(LoanOwnerController controller, LandPlot land) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => _EditLandDialog(land: land),
+    );
+  }
+
+  Future<void> _confirmDeleteProduct(
+    LoanOwnerController controller,
+    LandPlot land,
+    LandProduct product,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Remove ${product.name}?'),
+        content: Text(
+          'This removes ${product.name} (${formatPeso(product.effectiveTotalAmount)}) and automatically recalculates ${land.name}\'s total and ${product.caretakerName}\'s share.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await controller.deleteProductFromLand(land.id, product.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Removed ${product.name} and updated totals.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e is ApiException
+          ? e.message
+          : e is StateError
+              ? e.message
+              : 'Unable to remove product.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  Future<void> _confirmDeletePayment(LoanOwnerController controller, PaymentRecord p) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete payment?'),
+        content: Text(
+          'Undo ${formatPeso(p.amount)} logged on ${p.dateLabel}? The land balance, next due date, and +${p.xpEarned} XP will be reversed.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await controller.deletePayment(p.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Payment deleted and balance updated.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is ApiException ? e.message : 'Unable to delete payment.')),
+      );
+    }
+  }
+
+  Future<void> _showAssignOwnerSheet(LoanOwnerController controller, LandPlot land) async {
+    final unassigned = controller.caretakers
+        .where((c) => !land.owners.any((o) => o.caretakerId == c.id))
+        .toList();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        final tt = Theme.of(ctx).textTheme;
+        return Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Add owner to ${land.name}', style: tt.headlineSmall),
+              const SizedBox(height: 12),
+              if (unassigned.isEmpty)
+                Row(
+                  children: [
+                    const Expanded(child: Text('All caretakers are already assigned here.')),
+                    FilledButton(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        context.go('/owners');
+                      },
+                      child: const Text('Invite New'),
+                    ),
+                  ],
+                )
+              else
+                for (final ct in unassigned)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: OwnerAvatarBubble(initials: ct.initials, tone: ct.colorTone),
+                    title: Text(ct.name, style: tt.titleSmall),
+                    subtitle: Text(ct.roleTitle, style: tt.bodySmall),
+                    trailing: FilledButton.tonal(
+                      onPressed: () async {
+                        final share = (land.totalAmount / (land.owners.length + 1)).round();
+                        try {
+                          await controller.assignOwnerToLand(land.id, ct, share);
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        } catch (e) {
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(e is ApiException ? e.message : 'Unable to assign owner.'),
+                            ),
+                          );
+                        }
+                      },
+                      child: const Text('+ Add'),
+                    ),
+                  ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _removeOwner(LoanOwnerController controller, LandPlot land, LandOwnerShare owner) async {
+    try {
+      await controller.removeOwnerFromLand(land.id, owner.caretakerId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Removed ${owner.name} from ${land.name}.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is ApiException ? e.message : 'Unable to remove owner.')),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final controller = LoanOwnerScope.of(context);
-    final land = controller.findLand(widget.landId) ??
-        (controller.lands.isNotEmpty ? controller.lands.first : null);
+    final land = controller.findLand(widget.landId);
 
     if (land == null) {
       return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Text('Land not found'),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: () => context.go('/'),
-              child: const Text('Back to Land Map'),
-            ),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.landscape_outlined, size: 52, color: Theme.of(context).colorScheme.outline),
+              const SizedBox(height: 12),
+              Text('Land not found', style: Theme.of(context).textTheme.headlineSmall),
+              const SizedBox(height: 6),
+              Text(
+                'This land may have been deleted or the link is invalid.',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () => context.go('/'),
+                child: const Text('Back to Land Map'),
+              ),
+            ],
+          ),
         ),
       );
     }
 
+    _syncDefaultsForLand(land);
     final payments = controller.paymentsForLand(land.id);
 
     return LayoutBuilder(
@@ -79,7 +337,12 @@ class _LandDetailViewState extends State<LandDetailView> {
         final useTwoColumn = constraints.maxWidth >= 780;
         return Column(
           children: [
-            _LandDetailHeader(land: land, isDesktop: isDesktop),
+            _LandDetailHeader(
+              land: land,
+              isDesktop: isDesktop,
+              onEdit: () => _showEditLandDialog(controller, land),
+              onDelete: () => _confirmDeleteLand(controller, land),
+            ),
             Expanded(
               child: SingleChildScrollView(
                 padding: EdgeInsets.symmetric(
@@ -99,11 +362,28 @@ class _LandDetailViewState extends State<LandDetailView> {
                                   children: [
                                     _IslandProgressHero(land: land),
                                     const SizedBox(height: 18),
-                                    _CoOwnerBreakdownCard(land: land),
-                                    if (land.products.isNotEmpty) ...[
-                                      const SizedBox(height: 18),
-                                      _ProductsBreakdownCard(products: land.products),
-                                    ],
+                                    _ProductsBreakdownCard(
+                                      land: land,
+                                      ownerFilter: _productOwnerFilter,
+                                      onFilterChanged: (id) =>
+                                          setState(() => _productOwnerFilter = id),
+                                      onAddProduct: () => showAddProductDialog(context, land),
+                                      onDeleteProduct: (p) =>
+                                          _confirmDeleteProduct(controller, land, p),
+                                    ),
+                                    const SizedBox(height: 18),
+                                    _CoOwnerBreakdownCard(
+                                      land: land,
+                                      onAddOwner: () => _showAssignOwnerSheet(controller, land),
+                                      onRemoveOwner: (o) => _removeOwner(controller, land, o),
+                                    ),
+                                    const SizedBox(height: 18),
+                                    _InstallmentPlanCard(
+                                      land: land,
+                                      showAll: _showAllSchedule,
+                                      onToggleShowAll: () =>
+                                          setState(() => _showAllSchedule = !_showAllSchedule),
+                                    ),
                                   ],
                                 ),
                               ),
@@ -114,7 +394,10 @@ class _LandDetailViewState extends State<LandDetailView> {
                                   children: [
                                     _buildInlineLogPaymentCard(context, controller, land),
                                     const SizedBox(height: 18),
-                                    _PaymentHistoryCard(payments: payments),
+                                    _PaymentHistoryCard(
+                                      payments: payments,
+                                      onDelete: (p) => _confirmDeletePayment(controller, p),
+                                    ),
                                   ],
                                 ),
                               ),
@@ -126,13 +409,32 @@ class _LandDetailViewState extends State<LandDetailView> {
                               const SizedBox(height: 14),
                               _buildInlineLogPaymentCard(context, controller, land),
                               const SizedBox(height: 14),
-                              _CoOwnerBreakdownCard(land: land),
-                              if (land.products.isNotEmpty) ...[
-                                const SizedBox(height: 14),
-                                _ProductsBreakdownCard(products: land.products),
-                              ],
+                              _ProductsBreakdownCard(
+                                land: land,
+                                ownerFilter: _productOwnerFilter,
+                                onFilterChanged: (id) => setState(() => _productOwnerFilter = id),
+                                onAddProduct: () => showAddProductDialog(context, land),
+                                onDeleteProduct: (p) =>
+                                    _confirmDeleteProduct(controller, land, p),
+                              ),
                               const SizedBox(height: 14),
-                              _PaymentHistoryCard(payments: payments),
+                              _CoOwnerBreakdownCard(
+                                land: land,
+                                onAddOwner: () => _showAssignOwnerSheet(controller, land),
+                                onRemoveOwner: (o) => _removeOwner(controller, land, o),
+                              ),
+                              const SizedBox(height: 14),
+                              _InstallmentPlanCard(
+                                land: land,
+                                showAll: _showAllSchedule,
+                                onToggleShowAll: () =>
+                                    setState(() => _showAllSchedule = !_showAllSchedule),
+                              ),
+                              const SizedBox(height: 14),
+                              _PaymentHistoryCard(
+                                payments: payments,
+                                onDelete: (p) => _confirmDeletePayment(controller, p),
+                              ),
                               const SizedBox(height: 24),
                             ],
                           ),
@@ -153,22 +455,27 @@ class _LandDetailViewState extends State<LandDetailView> {
   ) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    final entered = int.tryParse(_amountController.text.replaceAll(',', '').trim()) ?? 0;
+
     return OrchardCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              Text('Log Payment', style: tt.titleLarge),
-              Text(
-                '${formatPeso(land.remainingAmount)} left',
-                style: LoanOwnerTheme.monoSm(context, color: cs.primary),
-              ),
-            ],
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text(land.isSavings ? 'Log Deposit' : 'Log Payment', style: tt.titleLarge),
+                Text(
+                  '${formatPeso(land.remainingAmount)} left',
+                  style: LoanOwnerTheme.monoSm(context, color: cs.primary),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           Row(
@@ -176,28 +483,102 @@ class _LandDetailViewState extends State<LandDetailView> {
               Expanded(
                 child: TextField(
                   controller: _amountController,
+                  enabled: !land.isDone,
                   keyboardType: TextInputType.number,
                   style: LoanOwnerTheme.monoMd(context),
+                  onChanged: (_) => setState(() {}),
                   decoration: const InputDecoration(prefixText: '₱ '),
                 ),
               ),
               const SizedBox(width: 10),
               FilledButton.icon(
-                onPressed: _submitting || land.isDone
+                onPressed: _submitting || land.isDone || entered <= 0
                     ? null
                     : () => _submitQuickPayment(controller, land),
                 icon: const Icon(Icons.add, size: 18),
-                label: Text(land.isDone ? 'Paid Off' : 'Add Payment'),
+                label: Text(
+                  land.isDone
+                      ? (land.isSavings ? 'Goal Reached' : 'Paid Off')
+                      : (land.isSavings ? 'Add Deposit' : 'Add Payment'),
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          if (!land.isDone) ...[
+            if (land.owners.length > 1) ...[
+              const SizedBox(height: 10),
+              Text('Who paid?', style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
+              const SizedBox(height: 6),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final o in land.owners) ...[
+                      OrchardFilterChip(
+                        label: o.isSelf ? 'You (${o.initials})' : o.name,
+                        selected: (_selectedPayerId ??
+                                land.owners.where((x) => x.isSelf).firstOrNull?.caretakerId) ==
+                            o.caretakerId,
+                        onTap: () => setState(() {
+                          _selectedPayerId = o.caretakerId;
+                          final ownerLeft = math.max(0, o.shareAmount - o.paidAmount);
+                          if (!o.isSelf && ownerLeft > 0) {
+                            _amountController.text = '$ownerLeft';
+                          }
+                        }),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (land.monthlyDue > 0 && land.nextInstallmentDue < land.remainingAmount)
+                  OrchardFilterChip(
+                    label: land.isSavings
+                        ? 'Monthly (${formatPeso(land.nextInstallmentDue)})'
+                        : '1 Month (${formatPeso(land.nextInstallmentDue)})',
+                    selected: entered == land.nextInstallmentDue,
+                    onTap: () => setState(() => _amountController.text = '${land.nextInstallmentDue}'),
+                  ),
+                OrchardFilterChip(
+                  label: land.isSavings
+                      ? 'Complete Goal (${formatPeso(land.remainingAmount)})'
+                      : 'Pay Full (${formatPeso(land.remainingAmount)})',
+                  selected: entered == land.remainingAmount,
+                  onTap: () => setState(() => _amountController.text = '${land.remainingAmount}'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final m in const ['GCash', 'ShopeePay', 'Maya', 'Bank Transfer', 'Cash']) ...[
+                    OrchardFilterChip(
+                      label: m,
+                      selected: _selectedMethod == m,
+                      onTap: () => setState(() => _selectedMethod = m),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 6),
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
               onPressed: () => context.go('/pay?landId=${land.id}'),
               icon: const Icon(Icons.receipt_long, size: 16),
-              label: const Text('Choose payer, method & receipt note'),
+              label: const Text('Choose payer & receipt reference'),
             ),
           ),
         ],
@@ -206,11 +587,288 @@ class _LandDetailViewState extends State<LandDetailView> {
   }
 }
 
+class _InstallmentPlanCard extends StatelessWidget {
+  const _InstallmentPlanCard({
+    required this.land,
+    required this.showAll,
+    required this.onToggleShowAll,
+  });
+
+  final LandPlot land;
+  final bool showAll;
+  final VoidCallback onToggleShowAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final schedule = land.schedule;
+    final visibleRows = showAll || schedule.length <= 6 ? schedule : schedule.take(6).toList();
+    final paidCount = land.computedPaidInstallments;
+
+    return OrchardCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text(
+                  land.isSpayLater
+                      ? 'SPayLater Plan & Bills'
+                      : land.isSavings
+                          ? 'Savings Plan'
+                          : 'Repayment Plan',
+                  style: tt.titleLarge,
+                ),
+                PlanTypeBadge(planType: land.planType, isZeroInterest: land.isZeroInterest),
+              ],
+            ),
+          ),
+          if (land.isSpayLater && land.shopName.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Icon(Icons.storefront_outlined, size: 15, color: cs.primary),
+                const SizedBox(width: 6),
+                Text(land.shopName, style: tt.labelLarge?.copyWith(color: cs.primary)),
+              ],
+            ),
+          ],
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
+              border: Border.all(color: cs.outlineVariant),
+            ),
+            child: Column(
+              children: [
+                _DetailMetricRow(
+                  label: land.isSpayLater
+                      ? 'Amount financed'
+                      : land.isSavings
+                          ? 'Goal target'
+                          : 'Principal borrowed',
+                  value: formatPeso(land.effectivePrincipal),
+                ),
+                if (land.isSpayLater && land.shippingFee > 0)
+                  _DetailMetricRow(label: 'Shipping fee', value: '+${formatPeso(land.shippingFee)}'),
+                if (land.isSpayLater && land.voucherDiscount > 0)
+                  _DetailMetricRow(
+                    label: 'Voucher / coins',
+                    value: '-${formatPeso(land.voucherDiscount)}',
+                    valueColor: cs.secondary,
+                  ),
+                if (!land.isSavings) ...[
+                  _DetailMetricRow(
+                    label: 'Term',
+                    value: termLabel(land.termMonths, isSpayLater: land.isSpayLater),
+                  ),
+                  _DetailMetricRow(
+                    label: land.monthlyDueOverride ? 'Monthly due (custom)' : 'Monthly due',
+                    value: land.monthlyDue > 0 ? '${formatPeso(land.monthlyDue)} / mo' : '—',
+                    valueColor: cs.primary,
+                  ),
+                  if (land.isZeroInterest)
+                    _DetailMetricRow(label: 'Interest', value: '0% Promo', valueColor: cs.secondary)
+                  else if (land.totalInterestAmount > 0 || land.interestRate > 0)
+                    _DetailMetricRow(
+                      label: 'Interest (${formatRate(land.interestRate)}/mo)',
+                      value: '+${formatPeso(land.totalInterestAmount)}',
+                    ),
+                  if (land.processingFeeAmount > 0)
+                    _DetailMetricRow(
+                      label: land.processingFeeMode == 'deducted'
+                          ? 'Upfront fee (${formatRate(land.processingFeeRate)}, deducted)'
+                          : 'Processing fee (${formatRate(land.processingFeeRate)}, spread)',
+                      value: formatPeso(land.processingFeeAmount),
+                    ),
+                  if (land.processingFeeMode == 'deducted' && land.processingFeeAmount > 0)
+                    _DetailMetricRow(
+                      label: 'Net cash received',
+                      value: formatPeso(land.netDisbursed),
+                      valueColor: cs.secondary,
+                    ),
+                  _DetailMetricRow(
+                    label: 'Total payable',
+                    value: formatPeso(land.totalAmount),
+                  ),
+                  _DetailMetricRow(
+                    label: 'Installments paid',
+                    value: '$paidCount / ${land.termMonths}',
+                  ),
+                  if (land.isSpayLater) ...[
+                    _DetailMetricRow(
+                      label: 'Billing due day',
+                      value: '${formatOrdinalDay(land.billingDay)} of month',
+                    ),
+                    if (!land.isDone && land.computedStatementDate != null)
+                      _DetailMetricRow(
+                        label: 'Next statement ready',
+                        value: formatMonthDayYear(land.computedStatementDate!),
+                        valueColor: cs.tertiary,
+                      ),
+                  ],
+                ] else ...[
+                  _DetailMetricRow(
+                    label: 'Target timeline',
+                    value: termLabel(land.termMonths),
+                  ),
+                  if (land.monthlyDue > 0)
+                    _DetailMetricRow(
+                      label: 'Planned monthly deposit',
+                      value: '${formatPeso(land.monthlyDue)} / mo',
+                      valueColor: cs.secondary,
+                    ),
+                  _DetailMetricRow(
+                    label: 'Target date',
+                    value: formatMonthDayYear(land.dueDate),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (!land.isSavings && schedule.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text('Installment Schedule', style: tt.titleSmall),
+            const SizedBox(height: 8),
+            for (final row in visibleRows) ...[
+              _ScheduleRowTile(row: row, isSpayLater: land.isSpayLater),
+              if (row != visibleRows.last) const Divider(height: 12),
+            ],
+            if (schedule.length > 6) ...[
+              const SizedBox(height: 8),
+              Center(
+                child: TextButton(
+                  onPressed: onToggleShowAll,
+                  child: Text(
+                    showAll
+                        ? 'Show fewer'
+                        : 'Show all ${schedule.length} installments',
+                  ),
+                ),
+              ),
+            ],
+          ],
+          if (land.isSpayLater) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Late payment fee reference: 2.5%–5%/mo on overdue amounts. Statements are issued 10 days before each due date.',
+              style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DetailMetricRow extends StatelessWidget {
+  const _DetailMetricRow({required this.label, required this.value, this.valueColor});
+
+  final String label;
+  final String value;
+  final Color? valueColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final tt = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(child: Text(label, style: tt.bodySmall)),
+          Text(value, style: LoanOwnerTheme.monoSm(context, color: valueColor)),
+        ],
+      ),
+    );
+  }
+}
+
+class _ScheduleRowTile extends StatelessWidget {
+  const _ScheduleRowTile({required this.row, required this.isSpayLater});
+
+  final InstallmentScheduleEntry row;
+  final bool isSpayLater;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+
+    final (String badgeText, Color bg, Color fg) = switch (row.status) {
+      'paid' => ('Paid', cs.secondaryContainer, cs.onSecondaryContainer),
+      'partial' => ('Partial', cs.tertiaryContainer.withValues(alpha: 0.2), cs.tertiary),
+      'overdue' => ('Overdue', cs.errorContainer, cs.onErrorContainer),
+      'next' => ('Next', cs.primaryContainer.withValues(alpha: 0.2), cs.primary),
+      _ => ('Upcoming', cs.surfaceContainer, cs.onSurfaceVariant),
+    };
+
+    return Row(
+      children: [
+        SizedBox(
+          width: 30,
+          child: Text('#${row.index}', style: LoanOwnerTheme.monoSm(context, color: cs.onSurfaceVariant)),
+        ),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(formatMonthDayYear(row.dueDateIso), style: tt.labelLarge),
+              if (isSpayLater && row.statementDateIso != null)
+                Text(
+                  'Bill ready ${formatMonthDay(row.statementDateIso!)}',
+                  style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              if (row.status == 'partial')
+                Text(
+                  '${formatPeso(row.paidAmount)} paid · ${formatPeso(row.remainingAmount)} left',
+                  style: tt.labelSmall?.copyWith(color: cs.tertiary),
+                ),
+            ],
+          ),
+        ),
+        Text(
+          formatPeso(row.amount),
+          style: LoanOwnerTheme.monoSm(
+            context,
+            color: row.isPaid ? cs.secondary : cs.onSurface,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
+          ),
+          child: Text(badgeText, style: tt.labelSmall?.copyWith(color: fg)),
+        ),
+      ],
+    );
+  }
+}
+
 class _LandDetailHeader extends StatelessWidget {
-  const _LandDetailHeader({required this.land, required this.isDesktop});
+  const _LandDetailHeader({
+    required this.land,
+    required this.isDesktop,
+    required this.onEdit,
+    required this.onDelete,
+  });
 
   final LandPlot land;
   final bool isDesktop;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -236,10 +894,16 @@ class _LandDetailHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Wrap(
-                  spacing: 10,
+                  spacing: 8,
+                  runSpacing: 4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(land.name, style: isDesktop ? tt.headlineLarge : tt.headlineSmall),
+                    PlanTypeBadge(
+                      planType: land.planType,
+                      isZeroInterest: land.isZeroInterest,
+                      compact: !isDesktop,
+                    ),
                     StageBadge(stage: land.stage, label: land.stageLabel),
                   ],
                 ),
@@ -253,7 +917,7 @@ class _LandDetailHeader extends StatelessWidget {
               ],
             ),
           ),
-          if (isDesktop)
+          if (isDesktop) ...[
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               decoration: BoxDecoration(
@@ -266,6 +930,18 @@ class _LandDetailHeader extends StatelessWidget {
                 style: LoanOwnerTheme.monoMd(context, color: cs.primary),
               ),
             ),
+            const SizedBox(width: 6),
+          ],
+          IconButton(
+            tooltip: 'Edit land',
+            onPressed: onEdit,
+            icon: const Icon(Icons.edit_outlined),
+          ),
+          IconButton(
+            tooltip: 'Delete land',
+            onPressed: onDelete,
+            icon: Icon(Icons.delete_outline, color: cs.error),
+          ),
         ],
       ),
     );
@@ -290,7 +966,8 @@ class _IslandProgressHero extends StatelessWidget {
             structureType: land.structureType,
             stage: land.stage,
             owners: land.owners,
-            height: 210,
+            height: land.isSpayLater ? 270 : 210,
+            maxCaretakers: land.isSpayLater ? 6 : 4,
           ),
           const SizedBox(height: 12),
           OrchardProgressBar(
@@ -299,17 +976,20 @@ class _IslandProgressHero extends StatelessWidget {
             height: 12,
           ),
           const SizedBox(height: 10),
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              Text(
-                '${formatPeso(land.paidAmount)} / ${formatPeso(land.totalAmount)} (${land.progressPercent}%)',
-                style: LoanOwnerTheme.monoMd(context),
-              ),
-              Text('Due ${land.dueDateLabel}', style: tt.bodySmall),
-            ],
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text(
+                  '${formatPeso(land.paidAmount)} / ${formatPeso(land.totalAmount)} (${land.progressPercent}%)',
+                  style: LoanOwnerTheme.monoMd(context),
+                ),
+                Text('Due ${land.dueDateLabel}', style: tt.bodySmall),
+              ],
+            ),
           ),
         ],
       ),
@@ -318,9 +998,15 @@ class _IslandProgressHero extends StatelessWidget {
 }
 
 class _CoOwnerBreakdownCard extends StatelessWidget {
-  const _CoOwnerBreakdownCard({required this.land});
+  const _CoOwnerBreakdownCard({
+    required this.land,
+    required this.onAddOwner,
+    required this.onRemoveOwner,
+  });
 
   final LandPlot land;
+  final VoidCallback onAddOwner;
+  final ValueChanged<LandOwnerShare> onRemoveOwner;
 
   @override
   Widget build(BuildContext context) {
@@ -330,19 +1016,32 @@ class _CoOwnerBreakdownCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              Text('Co-Owner Breakdown', style: tt.titleLarge),
-              TextButton.icon(
-                onPressed: () => context.go('/owners'),
-                icon: const Icon(Icons.group, size: 16),
-                label: const Text('Manage'),
-              ),
-            ],
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text('Co-Owner Breakdown', style: tt.titleLarge),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton.icon(
+                      onPressed: onAddOwner,
+                      icon: const Icon(Icons.person_add_outlined, size: 16),
+                      label: const Text('Add'),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => context.go('/owners'),
+                      icon: const Icon(Icons.group, size: 16),
+                      label: const Text('Manage'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
           for (final owner in land.owners) ...[
@@ -354,20 +1053,20 @@ class _CoOwnerBreakdownCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        spacing: 8,
-                        runSpacing: 2,
-                        children: [
-                          Text(
-                            '${owner.name} (${owner.initials})',
-                            style: tt.titleSmall,
-                          ),
-                          Text(
-                            '${formatPeso(owner.paidAmount)} / ${formatPeso(owner.shareAmount)}',
-                            style: LoanOwnerTheme.monoSm(context),
-                          ),
-                        ],
+                      SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          spacing: 8,
+                          runSpacing: 2,
+                          children: [
+                            Text('${owner.name} (${owner.initials})', style: tt.titleSmall),
+                            Text(
+                              '${formatPeso(owner.paidAmount)} / ${formatPeso(owner.shareAmount)}',
+                              style: LoanOwnerTheme.monoSm(context),
+                            ),
+                          ],
+                        ),
                       ),
                       const SizedBox(height: 6),
                       OrchardProgressBar(
@@ -378,6 +1077,12 @@ class _CoOwnerBreakdownCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (!owner.isSelf)
+                  IconButton(
+                    tooltip: 'Remove from land',
+                    onPressed: () => onRemoveOwner(owner),
+                    icon: Icon(Icons.close, size: 18, color: cs.onSurfaceVariant),
+                  ),
               ],
             ),
             const SizedBox(height: 12),
@@ -389,31 +1094,183 @@ class _CoOwnerBreakdownCard extends StatelessWidget {
 }
 
 class _ProductsBreakdownCard extends StatelessWidget {
-  const _ProductsBreakdownCard({required this.products});
+  const _ProductsBreakdownCard({
+    required this.land,
+    required this.ownerFilter,
+    required this.onFilterChanged,
+    required this.onAddProduct,
+    required this.onDeleteProduct,
+  });
 
-  final List<LandProduct> products;
+  final LandPlot land;
+  final String? ownerFilter;
+  final ValueChanged<String?> onFilterChanged;
+  final VoidCallback onAddProduct;
+  final ValueChanged<LandProduct> onDeleteProduct;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    final products = land.products;
+    final ownerIdsInProducts = products
+        .map((p) => p.caretakerId)
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    final filterOwners = land.owners
+        .where((o) => ownerIdsInProducts.contains(o.caretakerId))
+        .toList();
+    final filtered = ownerFilter == null
+        ? products
+        : products.where((p) => p.caretakerId == ownerFilter).toList();
+    final filteredTotal = filtered.fold<int>(0, (s, p) => s + p.effectiveTotalAmount);
+    final filteredMonthly = filtered.fold<int>(0, (s, p) => s + p.effectiveMonthlyDue);
+
     return OrchardCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Itemized Products', style: tt.titleLarge),
-          const SizedBox(height: 10),
-          for (final p in products)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      land.isSpayLater ? 'Itemized Products & Orders' : 'Itemized Products',
+                      style: tt.titleLarge,
+                    ),
+                    Text(
+                      land.isSpayLater
+                          ? 'Every order & friend\'s item in your SPayLater Hub'
+                          : 'Add items or a friend\'s borrow to auto-update the total',
+                      style: tt.bodySmall,
+                    ),
+                  ],
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: onAddProduct,
+                  icon: const Icon(Icons.add_shopping_cart, size: 16),
+                  label: Text(land.isSpayLater ? 'Add Order' : 'Add Item'),
+                ),
+              ],
+            ),
+          ),
+          if (filterOwners.length > 1) ...[
+            const SizedBox(height: 10),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(p.name, style: tt.bodyMedium),
-                  Text(formatPeso(p.amount), style: LoanOwnerTheme.monoSm(context, color: cs.primary)),
+                  OrchardFilterChip(
+                    label: 'All (${products.length})',
+                    selected: ownerFilter == null,
+                    onTap: () => onFilterChanged(null),
+                  ),
+                  const SizedBox(width: 6),
+                  for (final o in filterOwners) ...[
+                    OrchardFilterChip(
+                      label: o.isSelf ? 'You' : o.name,
+                      selected: ownerFilter == o.caretakerId,
+                      onTap: () => onFilterChanged(o.caretakerId),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                 ],
               ),
             ),
+          ],
+          const SizedBox(height: 12),
+          if (filtered.isEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
+                border: Border.all(color: cs.outlineVariant),
+              ),
+              child: Text(
+                products.isEmpty
+                    ? 'No products itemized yet. Tap "${land.isSpayLater ? 'Add Order' : 'Add Item'}" to add a product (or a friend\'s item like a tablet) and auto-update totals.'
+                    : 'No items assigned to this person yet.',
+                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+            )
+          else ...[
+            for (final p in filtered) ...[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  OwnerAvatarBubble(
+                    initials: p.caretakerInitials,
+                    tone: p.caretakerColorTone,
+                    size: 32,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(p.name, style: tt.titleSmall),
+                        Text(
+                          [
+                            p.caretakerName,
+                            if (p.shopName.isNotEmpty) p.shopName,
+                            if (!land.isSavings)
+                              termLabel(p.effectiveTermMonths, isSpayLater: land.isSpayLater),
+                            if (!land.isSavings && p.effectiveTermMonths > 1)
+                              '${formatPeso(p.effectiveMonthlyDue)}/mo',
+                            if (p.isZeroInterest && land.isSpayLater) '0%',
+                          ].join(' · '),
+                          style: tt.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    formatPeso(p.effectiveTotalAmount),
+                    style: LoanOwnerTheme.monoSm(context, color: cs.primary),
+                  ),
+                  IconButton(
+                    tooltip: 'Remove item',
+                    onPressed: () => onDeleteProduct(p),
+                    icon: Icon(Icons.close, size: 17, color: cs.onSurfaceVariant),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
+              if (p != filtered.last) const Divider(height: 16),
+            ],
+            const Divider(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  Text(
+                    'Total (${filtered.length} ${filtered.length == 1 ? 'item' : 'items'})',
+                    style: tt.titleSmall,
+                  ),
+                  Text(
+                    land.isSavings || filteredMonthly <= 0
+                        ? formatPeso(filteredTotal)
+                        : '${formatPeso(filteredTotal)} (${formatPeso(filteredMonthly)}/mo)',
+                    style: LoanOwnerTheme.monoMd(context, color: cs.primary),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -421,9 +1278,13 @@ class _ProductsBreakdownCard extends StatelessWidget {
 }
 
 class _PaymentHistoryCard extends StatelessWidget {
-  const _PaymentHistoryCard({required this.payments});
+  const _PaymentHistoryCard({
+    required this.payments,
+    required this.onDelete,
+  });
 
   final List<PaymentRecord> payments;
+  final ValueChanged<PaymentRecord> onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -433,25 +1294,28 @@ class _PaymentHistoryCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              Text('Payment History', style: tt.titleLarge),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: cs.surfaceContainer,
-                  borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text('Payment History', style: tt.titleLarge),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainer,
+                    borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
+                  ),
+                  child: Text(
+                    '${payments.length} ${payments.length == 1 ? 'entry' : 'entries'}',
+                    style: tt.labelMedium,
+                  ),
                 ),
-                child: Text(
-                  '${payments.length} ${payments.length == 1 ? 'entry' : 'entries'}',
-                  style: tt.labelMedium,
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           if (payments.isEmpty)
@@ -488,12 +1352,266 @@ class _PaymentHistoryCard extends StatelessWidget {
                     '+${formatPeso(p.amount)}',
                     style: LoanOwnerTheme.monoMd(context, color: cs.secondary),
                   ),
+                  IconButton(
+                    tooltip: 'Delete payment',
+                    onPressed: () => onDelete(p),
+                    icon: Icon(Icons.delete_outline, size: 18, color: cs.onSurfaceVariant),
+                  ),
                 ],
               ),
               if (p != payments.last) const Divider(height: 20),
             ],
         ],
       ),
+    );
+  }
+}
+
+class _EditLandDialog extends StatefulWidget {
+  const _EditLandDialog({required this.land});
+
+  final LandPlot land;
+
+  @override
+  State<_EditLandDialog> createState() => _EditLandDialogState();
+}
+
+class _EditLandDialogState extends State<_EditLandDialog> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _purposeController;
+  late final TextEditingController _shopController;
+  late final TextEditingController _totalController;
+  late final TextEditingController _monthlyController;
+  late final TextEditingController _termController;
+  late final TextEditingController _interestController;
+  late String _structureType;
+  late DateTime _dueDate;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final l = widget.land;
+    _nameController = TextEditingController(text: l.name);
+    _purposeController = TextEditingController(text: l.purpose);
+    _shopController = TextEditingController(text: l.shopName);
+    _totalController = TextEditingController(text: '${l.totalAmount}');
+    _monthlyController = TextEditingController(text: '${l.monthlyDue}');
+    _termController = TextEditingController(text: '${l.termMonths}');
+    _interestController = TextEditingController(text: '${l.interestRate}');
+    _structureType = l.structureType;
+    _dueDate = InstallmentCalculator.parseDate(l.dueDate);
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _purposeController.dispose();
+    _shopController.dispose();
+    _totalController.dispose();
+    _monthlyController.dispose();
+    _termController.dispose();
+    _interestController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final name = _nameController.text.trim();
+    final total = int.tryParse(_totalController.text.replaceAll(',', '').trim()) ?? 0;
+    final monthly = int.tryParse(_monthlyController.text.replaceAll(',', '').trim()) ?? 0;
+    final term = (int.tryParse(_termController.text.trim()) ?? 1).clamp(1, 120);
+    final rate = (double.tryParse(_interestController.text.trim()) ?? 0).clamp(0.0, 100.0);
+    if (name.isEmpty || total <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Name and total amount above ₱0 are required.')),
+      );
+      return;
+    }
+
+    setState(() => _saving = true);
+    try {
+      final controller = LoanOwnerScope.of(context);
+      await controller.updateLand(
+        widget.land.id,
+        name: name,
+        purpose: _purposeController.text.trim().isEmpty
+            ? widget.land.purpose
+            : _purposeController.text.trim(),
+        shopName: widget.land.isSpayLater ? _shopController.text.trim() : null,
+        structureType: _structureType,
+        totalAmount: total,
+        monthlyDue: monthly,
+        termMonths: term,
+        interestRate: rate,
+        dueDate: InstallmentCalculator.toIsoDate(_dueDate),
+        billingDay: _dueDate.day,
+      );
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Land updated.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is ApiException ? e.message : 'Unable to update land.')),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tt = Theme.of(context).textTheme;
+    final dueIso = InstallmentCalculator.toIsoDate(_dueDate);
+
+    return AlertDialog(
+      title: const Text('Edit Land'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Name', style: tt.labelMedium),
+              const SizedBox(height: 4),
+              TextField(controller: _nameController),
+              const SizedBox(height: 10),
+              Text('Purpose', style: tt.labelMedium),
+              const SizedBox(height: 4),
+              TextField(controller: _purposeController),
+              if (widget.land.isSpayLater) ...[
+                const SizedBox(height: 10),
+                Text('Shop / Store name', style: tt.labelMedium),
+                const SizedBox(height: 4),
+                TextField(controller: _shopController),
+              ],
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Total payable (₱)', style: tt.labelMedium),
+                        const SizedBox(height: 4),
+                        TextField(
+                          controller: _totalController,
+                          keyboardType: TextInputType.number,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Monthly due (₱)', style: tt.labelMedium),
+                        const SizedBox(height: 4),
+                        TextField(
+                          controller: _monthlyController,
+                          keyboardType: TextInputType.number,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Term (months)', style: tt.labelMedium),
+                        const SizedBox(height: 4),
+                        TextField(
+                          controller: _termController,
+                          keyboardType: TextInputType.number,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!widget.land.isSavings) ...[
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Interest (%/mo)', style: tt.labelMedium),
+                          const SizedBox(height: 4),
+                          TextField(
+                            controller: _interestController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Due date: ${formatMonthDayYear(dueIso)}',
+                      style: LoanOwnerTheme.monoSm(context),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () async {
+                      final now = DateTime.now();
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: _dueDate,
+                        firstDate: DateTime(now.year - 5),
+                        lastDate: DateTime(now.year + 30),
+                      );
+                      if (picked != null) {
+                        setState(() => _dueDate = DateTime(picked.year, picked.month, picked.day));
+                      }
+                    },
+                    icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                    label: const Text('Change'),
+                  ),
+                ],
+              ),
+              if (!widget.land.isSpayLater) ...[
+                const SizedBox(height: 10),
+                Text('Land style', style: tt.labelMedium),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final s in const ['farm', 'house', 'hotel', 'orchard'])
+                      OrchardFilterChip(
+                        label: structureDisplayName(s).replaceAll(' Plot', ''),
+                        selected: _structureType == s,
+                        onTap: () => setState(() => _structureType = s),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: Text(_saving ? 'Saving...' : 'Save Changes'),
+        ),
+      ],
     );
   }
 }

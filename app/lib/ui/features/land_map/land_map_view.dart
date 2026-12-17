@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../../data/repositories/loanowner_controller.dart';
+import '../../../data/services/cloudflare_api_client.dart';
 import '../../../domain/models/models.dart';
 import '../../core/theme/loanowner_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/widgets/add_product_dialog.dart';
 import '../../core/widgets/app_shell.dart';
 import '../../core/widgets/floating_land_island.dart';
 import '../../core/widgets/quick_payment_dialog.dart';
@@ -17,18 +19,23 @@ class LandMapView extends StatefulWidget {
 }
 
 class _LandMapViewState extends State<LandMapView> {
-  int _worldTabIndex = 0; // 0=All/My Lands, 1=Shared, 2=Savings
+  int _worldTabIndex = 0; // 0=My Lands (All), 1=SPayLater, 2=Shared, 3=Savings
   String _structureFilter = 'all';
   String _previewStructure = 'farm';
 
-  List<LandPlot> _filterLands(List<LandPlot> all) {
+  List<LandPlot> _landsForTab(List<LandPlot> all) {
     return all.where((land) {
-      if (_worldTabIndex == 1 && land.owners.length <= 1 && land.category != 'shared') {
+      if (_worldTabIndex == 1 && !land.isSpayLater) return false;
+      if (_worldTabIndex == 2 && land.owners.length <= 1 && land.category != 'shared') {
         return false;
       }
-      if (_worldTabIndex == 2 && !land.isSavings) {
-        return false;
-      }
+      if (_worldTabIndex == 3 && !land.isSavings) return false;
+      return true;
+    }).toList();
+  }
+
+  List<LandPlot> _filterLands(List<LandPlot> tabLands) {
+    return tabLands.where((land) {
       if (_structureFilter != 'all' && land.structureType != _structureFilter) {
         return false;
       }
@@ -89,8 +96,19 @@ class _LandMapViewState extends State<LandMapView> {
                     trailing: FilledButton.tonal(
                       onPressed: () async {
                         final share = (land.totalAmount / (land.owners.length + 1)).round();
-                        await controller.assignOwnerToLand(land.id, ct, share);
-                        if (ctx.mounted) Navigator.pop(ctx);
+                        try {
+                          await controller.assignOwnerToLand(land.id, ct, share);
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        } catch (e) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                e is ApiException ? e.message : 'Unable to assign owner.',
+                              ),
+                            ),
+                          );
+                        }
                       },
                       child: const Text('+ Add'),
                     ),
@@ -105,7 +123,10 @@ class _LandMapViewState extends State<LandMapView> {
   @override
   Widget build(BuildContext context) {
     final controller = LoanOwnerScope.of(context);
-    final lands = _filterLands(controller.lands);
+    final tabLands = _landsForTab(controller.lands);
+    final lands = _filterLands(tabLands);
+    final spayLaterHubs = lands.where((l) => l.isSpayLater).toList();
+    final regularLands = lands.where((l) => !l.isSpayLater).toList();
     final summary = controller.summary;
 
     return LayoutBuilder(
@@ -139,46 +160,53 @@ class _LandMapViewState extends State<LandMapView> {
                         const SizedBox(height: 20),
 
                         // World tabs + Structure chips
-                        Wrap(
-                          spacing: 12,
-                          runSpacing: 12,
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            OrchardSegmentedTabs(
-                              labels: isDesktop
-                                  ? const ['My Lands', 'Shared With Me', 'Savings']
-                                  : const ['My Lands', 'Shared', 'Savings'],
-                              selectedIndex: _worldTabIndex,
-                              onSelected: (i) => setState(() => _worldTabIndex = i),
-                            ),
-                            SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: [
-                                  OrchardFilterChip(
-                                    label: 'All (${controller.lands.length})',
-                                    selected: _structureFilter == 'all',
-                                    onTap: () => setState(() => _structureFilter = 'all'),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  for (final entry in const [
-                                    ('farm', 'Farm'),
-                                    ('hotel', 'Hotel'),
-                                    ('house', 'House'),
-                                    ('orchard', 'Orchard'),
-                                  ]) ...[
+                        SizedBox(
+                          width: double.infinity,
+                          child: Wrap(
+                            spacing: 12,
+                            runSpacing: 12,
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: OrchardSegmentedTabs(
+                                  labels: isDesktop
+                                      ? const ['My Lands', 'SPayLater', 'Shared With Me', 'Savings']
+                                      : const ['All', 'SPayLater', 'Shared', 'Savings'],
+                                  selectedIndex: _worldTabIndex,
+                                  onSelected: (i) => setState(() => _worldTabIndex = i),
+                                ),
+                              ),
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: Row(
+                                  children: [
                                     OrchardFilterChip(
-                                      label: entry.$2,
-                                      selected: _structureFilter == entry.$1,
-                                      onTap: () => setState(() => _structureFilter = entry.$1),
+                                      label: 'All (${tabLands.length})',
+                                      selected: _structureFilter == 'all',
+                                      onTap: () => setState(() => _structureFilter = 'all'),
                                     ),
                                     const SizedBox(width: 8),
+                                    for (final entry in const [
+                                      ('spaylater', 'Bazaar'),
+                                      ('farm', 'Farm'),
+                                      ('hotel', 'Hotel'),
+                                      ('house', 'House'),
+                                      ('orchard', 'Orchard'),
+                                    ]) ...[
+                                      OrchardFilterChip(
+                                        label: entry.$2,
+                                        selected: _structureFilter == entry.$1,
+                                        onTap: () => setState(() => _structureFilter = entry.$1),
+                                      ),
+                                      const SizedBox(width: 8),
+                                    ],
                                   ],
-                                ],
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 20),
 
@@ -208,7 +236,7 @@ class _LandMapViewState extends State<LandMapView> {
                                     const SizedBox(height: 6),
                                     Text(
                                       controller.lands.isEmpty
-                                          ? 'Turn any loan or savings goal into a living Farm, House, Hotel, or Orchard plot.'
+                                          ? 'Turn any loan, SPayLater order, or savings goal into a living Farm, House, Hotel, or Orchard plot.'
                                           : 'Try another filter or plant a new land plot.',
                                       textAlign: TextAlign.center,
                                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -226,36 +254,48 @@ class _LandMapViewState extends State<LandMapView> {
                               ),
                             ),
                           )
-                        else if (useTwoColumnGrid)
-                          GridView.builder(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            itemCount: lands.length,
-                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 2,
-                              mainAxisSpacing: 20,
-                              crossAxisSpacing: 20,
-                              mainAxisExtent: 412,
+                        else ...[
+                          // Flagship full-width SPayLater Bazaar Hub (single huge land)
+                          for (final hub in spayLaterHubs) ...[
+                            _SpayLaterHubBannerCard(
+                              land: hub,
+                              isWide: constraints.maxWidth >= 780,
+                              onAddOwner: () => _showAssignOwnerSheet(context, hub),
                             ),
-                            itemBuilder: (context, index) => _LandPlotCard(
-                              land: lands[index],
-                              isDesktop: true,
-                              onAddOwner: () => _showAssignOwnerSheet(context, lands[index]),
-                            ),
-                          )
-                        else
-                          Column(
-                            children: [
-                              for (final land in lands) ...[
-                                _LandPlotCard(
-                                  land: land,
-                                  isDesktop: false,
-                                  onAddOwner: () => _showAssignOwnerSheet(context, land),
-                                ),
-                                const SizedBox(height: 14),
+                            if (regularLands.isNotEmpty || hub != spayLaterHubs.last)
+                              const SizedBox(height: 20),
+                          ],
+                          if (regularLands.isNotEmpty && useTwoColumnGrid)
+                            GridView.builder(
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              itemCount: regularLands.length,
+                              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 2,
+                                mainAxisSpacing: 20,
+                                crossAxisSpacing: 20,
+                                mainAxisExtent: 438,
+                              ),
+                              itemBuilder: (context, index) => _LandPlotCard(
+                                land: regularLands[index],
+                                isDesktop: true,
+                                onAddOwner: () => _showAssignOwnerSheet(context, regularLands[index]),
+                              ),
+                            )
+                          else if (regularLands.isNotEmpty)
+                            Column(
+                              children: [
+                                for (final land in regularLands) ...[
+                                  _LandPlotCard(
+                                    land: land,
+                                    isDesktop: false,
+                                    onAddOwner: () => _showAssignOwnerSheet(context, land),
+                                  ),
+                                  const SizedBox(height: 14),
+                                ],
                               ],
-                            ],
-                          ),
+                            ),
+                        ],
 
                         const SizedBox(height: 28),
 
@@ -367,11 +407,12 @@ class _LandMapTopBar extends StatelessWidget {
           FilledButton.icon(
             onPressed: () => context.go('/create'),
             style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
             ),
             icon: const Icon(Icons.add_location_alt, size: 16),
-            label: const Text('Claim Land'),
+            label: const Text('Claim'),
           ),
+          const MobileAccountMenuButton(),
         ],
       ),
     );
@@ -444,25 +485,28 @@ class _MobileHeroSummaryCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              Text('Active Loan Balance', style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant)),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: cs.secondaryContainer,
-                  borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                Text('Active Loan Balance', style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant)),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: cs.secondaryContainer,
+                    borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
+                  ),
+                  child: Text(
+                    '+${formatPeso(summary.savingsTotal)} Saved',
+                    style: LoanOwnerTheme.monoSm(context, color: cs.onSecondaryContainer),
+                  ),
                 ),
-                child: Text(
-                  '+${formatPeso(summary.savingsTotal)} Saved',
-                  style: LoanOwnerTheme.monoSm(context, color: cs.onSecondaryContainer),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: 6),
           Text(
@@ -470,11 +514,13 @@ class _MobileHeroSummaryCard extends StatelessWidget {
             style: tt.displayMedium?.copyWith(fontSize: 32),
           ),
           const SizedBox(height: 12),
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: 12,
-            runSpacing: 8,
-            children: [
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 12,
+              runSpacing: 8,
+              children: [
               InkWell(
                 onTap: () => context.go('/calendar'),
                 child: Column(
@@ -504,6 +550,7 @@ class _MobileHeroSummaryCard extends StatelessWidget {
                 ),
               ),
             ],
+            ),
           ),
           const SizedBox(height: 10),
           OrchardProgressBar(
@@ -559,6 +606,256 @@ class _WebMetricsRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _SpayLaterHubBannerCard extends StatelessWidget {
+  const _SpayLaterHubBannerCard({
+    required this.land,
+    required this.isWide,
+    required this.onAddOwner,
+  });
+
+  final LandPlot land;
+  final bool isWide;
+  final VoidCallback onAddOwner;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+
+    final Color bgTint;
+    final Color borderColor;
+    switch (land.stage) {
+      case 1:
+        bgTint = cs.errorContainer.withValues(alpha: 0.22);
+        borderColor = cs.primary.withValues(alpha: 0.45);
+      case 2:
+        bgTint = cs.surfaceContainerLow;
+        borderColor = cs.primary.withValues(alpha: 0.45);
+      case 3:
+        bgTint = cs.tertiaryContainer.withValues(alpha: 0.09);
+        borderColor = cs.primary.withValues(alpha: 0.5);
+      default:
+        bgTint = cs.secondaryContainer.withValues(alpha: 0.26);
+        borderColor = cs.secondary.withValues(alpha: 0.5);
+    }
+
+    final stmtDate = land.computedStatementDate;
+    final ordersCount = land.products.length;
+    final headerChips = Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        PlanTypeBadge(planType: 'spaylater', isZeroInterest: land.isZeroInterest),
+        StageBadge(stage: land.stage, label: land.stageLabel),
+      ],
+    );
+
+    final statsPanel = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    land.name,
+                    style: isWide ? tt.headlineMedium : tt.headlineSmall,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$ordersCount ${ordersCount == 1 ? 'order' : 'orders'} · ${land.owners.length} ${land.owners.length == 1 ? 'person' : 'people'} · Due ${formatOrdinalDay(land.billingDay)}',
+                    style: tt.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            OwnerAvatarStack(
+              owners: land.owners,
+              onAddPressed: onAddOwner,
+              size: 32,
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        headerChips,
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerLowest,
+            borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
+            border: Border.all(color: cs.outlineVariant),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 2,
+                  children: [
+                    Text('Combined balance', style: tt.bodySmall),
+                    Text(
+                      '${formatPeso(land.remainingAmount)} left',
+                      style: LoanOwnerTheme.monoSm(context, color: cs.primary),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '${formatPeso(land.paidAmount)} / ${formatPeso(land.totalAmount)} (${land.progressPercent}%)',
+                style: LoanOwnerTheme.monoMd(context),
+              ),
+              const SizedBox(height: 8),
+              OrchardProgressBar(
+                value: land.progressPercent / 100,
+                color: land.isDone ? cs.secondary : cs.primary,
+                height: 11,
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    Text(
+                      land.monthlyDue > 0
+                          ? '${formatPeso(land.monthlyDue)}/mo · up to ${termLabel(land.termMonths, isSpayLater: true)}'
+                          : 'Due ${land.dueDateLabel}',
+                      style: LoanOwnerTheme.monoSm(context, color: cs.primary),
+                    ),
+                    if (stmtDate != null && !land.isDone)
+                      Text(
+                        'Bill ready ${formatMonthDay(stmtDate)}',
+                        style: tt.labelSmall?.copyWith(color: cs.tertiary),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (land.owners.length > 1) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final o in land.owners)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerLowest,
+                    borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
+                    border: Border.all(color: cs.outlineVariant),
+                  ),
+                  child: Text(
+                    '${o.isSelf ? 'You' : o.name}: ${formatPeso(o.shareAmount)}',
+                    style: tt.labelSmall,
+                  ),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () => showAddProductDialog(context, land),
+              icon: const Icon(Icons.add_shopping_cart, size: 17),
+              label: const Text('Add Order'),
+            ),
+            if (land.isDone)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: cs.secondaryContainer,
+                  borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check_circle, size: 16, color: cs.onSecondaryContainer),
+                    const SizedBox(width: 6),
+                    Text(
+                      'All Paid',
+                      style: tt.labelMedium?.copyWith(color: cs.onSecondaryContainer),
+                    ),
+                  ],
+                ),
+              )
+            else
+              FilledButton.icon(
+                onPressed: () => showQuickPaymentDialog(context, land),
+                icon: const Icon(Icons.payments_outlined, size: 17),
+                label: Text(isWide ? 'Add Payment' : 'Pay'),
+              ),
+          ],
+        ),
+      ],
+    );
+
+    return OrchardCard(
+      onTap: () => context.go('/lands/${land.id}'),
+      backgroundColor: bgTint,
+      borderColor: borderColor,
+      padding: EdgeInsets.all(isWide ? 24 : 16),
+      child: isWide
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  flex: 12,
+                  child: Column(
+                    children: [
+                      FloatingLandIsland(
+                        structureType: 'spaylater',
+                        stage: land.stage,
+                        owners: land.owners,
+                        height: 300,
+                        maxCaretakers: 6,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 24),
+                Expanded(
+                  flex: 10,
+                  child: statsPanel,
+                ),
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                FloatingLandIsland(
+                  structureType: 'spaylater',
+                  stage: land.stage,
+                  owners: land.owners,
+                  height: 236,
+                  maxCaretakers: 6,
+                ),
+                const SizedBox(height: 12),
+                statsPanel,
+              ],
+            ),
     );
   }
 }
@@ -620,11 +917,17 @@ class _LandPlotCard extends StatelessWidget {
                         border: Border.all(color: cs.outlineVariant),
                       ),
                       child: Wrap(
-                        spacing: 8,
+                        spacing: 6,
                         runSpacing: 4,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text(land.name, style: tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                          if (!land.isLoan)
+                            PlanTypeBadge(
+                              planType: land.planType,
+                              isZeroInterest: land.isZeroInterest,
+                              compact: true,
+                            ),
                           StageBadge(stage: land.stage, label: land.stageLabel, compact: true),
                         ],
                       ),
@@ -665,8 +968,14 @@ class _LandPlotCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${land.owners.length} ${land.owners.length == 1 ? 'person' : 'people'} · ${land.dueDateLabel}',
+                      land.termMonths > 1 && land.monthlyDue > 0
+                          ? '${formatPeso(land.monthlyDue)}/mo · ${land.computedPaidInstallments}/${land.termMonths} mos · ${land.dueDateLabel}'
+                          : land.isSpayLater
+                              ? 'Pay Next Month · ${land.dueDateLabel}'
+                              : '${land.owners.length} ${land.owners.length == 1 ? 'person' : 'people'} · ${land.dueDateLabel}',
                       style: tt.bodySmall,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
@@ -739,7 +1048,7 @@ class _PossibleLandsShowcase extends StatelessWidget {
             spacing: 12,
             runSpacing: 12,
             children: [
-              for (final type in const ['farm', 'house', 'hotel', 'orchard'])
+              for (final type in const ['spaylater', 'farm', 'house', 'hotel', 'orchard'])
                 SizedBox(
                   width: isDesktop ? 260 : 155,
                   child: OrchardCard(
@@ -781,20 +1090,23 @@ class _PossibleLandsShowcase extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    Text(
-                      '${structureDisplayName(selectedStructure)} · Development Stages',
-                      style: tt.titleSmall,
-                    ),
-                    Text(
-                      '0% → 100% payoff progression',
-                      style: tt.bodySmall?.copyWith(color: cs.primary),
-                    ),
-                  ],
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        '${structureDisplayName(selectedStructure)} · Development Stages',
+                        style: tt.titleSmall,
+                      ),
+                      Text(
+                        '0% → 100% payoff progression',
+                        style: tt.bodySmall?.copyWith(color: cs.primary),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Row(

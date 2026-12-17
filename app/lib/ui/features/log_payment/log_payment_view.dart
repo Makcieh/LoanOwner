@@ -1,6 +1,8 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../../data/repositories/loanowner_controller.dart';
+import '../../../data/services/cloudflare_api_client.dart';
 import '../../../domain/models/models.dart';
 import '../../core/theme/loanowner_theme.dart';
 import '../../core/utils/formatters.dart';
@@ -24,9 +26,10 @@ class _LogPaymentViewState extends State<LogPaymentView> {
   String? _selectedLandId;
   String? _selectedCaretakerId;
   String _selectedMethod = 'GCash';
-  bool _receiptAttached = false;
   bool _submitting = false;
   bool _loggedSuccess = false;
+  int _lastEarnedXp = 0;
+  bool _initializedMethod = false;
 
   @override
   void initState() {
@@ -43,7 +46,11 @@ class _LogPaymentViewState extends State<LogPaymentView> {
 
   int get _amount => int.tryParse(_amountController.text.replaceAll(',', '').trim()) ?? 0;
 
-  int get _projectedXp => _amount <= 0 ? 0 : (_amount / 10).round().clamp(25, 10000);
+  int _projectedXpFor(LandPlot land) {
+    if (_amount <= 0 || land.isDone) return 0;
+    final applied = math.min(_amount, land.remainingAmount);
+    return (applied / 10).round().clamp(25, 10000);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -103,8 +110,14 @@ class _LogPaymentViewState extends State<LogPaymentView> {
       );
     }
 
+    if (!_initializedMethod) {
+      _initializedMethod = true;
+      _selectedMethod = selectedLand.isSpayLater ? 'ShopeePay' : 'GCash';
+    }
+
     final projectedPaid = (selectedLand.paidAmount + _amount).clamp(0, selectedLand.totalAmount);
     final projectedStage = StageSnapshot.compute(projectedPaid, selectedLand.totalAmount);
+    final projectedXp = _projectedXpFor(selectedLand);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -112,7 +125,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
         final useSidePreview = constraints.maxWidth >= 780;
         return Column(
           children: [
-            _LogPaymentHeader(isDesktop: isDesktop, projectedXp: _projectedXp),
+            _LogPaymentHeader(isDesktop: isDesktop, projectedXp: projectedXp),
             Expanded(
               child: SingleChildScrollView(
                 padding: EdgeInsets.symmetric(
@@ -241,7 +254,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                   borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
                 ),
                 child: Text(
-                  '+$_projectedXp XP',
+                  '+${_projectedXpFor(land)} XP',
                   style: LoanOwnerTheme.monoSm(context, color: cs.onSecondaryContainer),
                 ),
               ),
@@ -255,18 +268,21 @@ class _LogPaymentViewState extends State<LogPaymentView> {
             height: 150,
           ),
           const SizedBox(height: 8),
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              Text(showCta ? 'Projected Payoff' : 'Payoff Progress', style: tt.labelLarge),
-              Text(
-                '${land.progressPercent}% → ${projected.percent}%',
-                style: LoanOwnerTheme.monoMd(context, color: cs.primary),
-              ),
-            ],
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text(showCta ? 'Projected Payoff' : 'Payoff Progress', style: tt.labelLarge),
+                Text(
+                  '${land.progressPercent}% → ${projected.percent}%',
+                  style: LoanOwnerTheme.monoMd(context, color: cs.primary),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 6),
           OrchardProgressBar(
@@ -295,25 +311,48 @@ class _LogPaymentViewState extends State<LogPaymentView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         FilledButton.icon(
-          onPressed: _submitting || _amount <= 0
+          onPressed: _submitting || _amount <= 0 || land.isDone
               ? null
               : () async {
-                  setState(() => _submitting = true);
-                  await controller.logPayment(
-                    landId: land.id,
-                    caretakerId: payerId,
-                    amount: _amount,
-                    method: _selectedMethod,
-                    referenceNote: _noteController.text.trim(),
-                  );
-                  if (!mounted) return;
                   setState(() {
-                    _submitting = false;
-                    _loggedSuccess = true;
+                    _submitting = true;
+                    _loggedSuccess = false;
                   });
+                  try {
+                    final (_, xpEarned, _) = await controller.logPayment(
+                      landId: land.id,
+                      caretakerId: payerId,
+                      amount: _amount,
+                      method: _selectedMethod,
+                      referenceNote: _noteController.text.trim(),
+                    );
+                    if (!mounted) return;
+                    setState(() {
+                      _loggedSuccess = true;
+                      _lastEarnedXp = xpEarned;
+                      _amountController.clear();
+                      _noteController.clear();
+                    });
+                  } catch (e) {
+                    if (!mounted) return;
+                    final msg = e is ApiException
+                        ? e.message
+                        : e is StateError
+                            ? e.message
+                            : 'Unable to log payment right now.';
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                  } finally {
+                    if (mounted) setState(() => _submitting = false);
+                  }
                 },
           icon: const Icon(Icons.payments, size: 18),
-          label: Text(_submitting ? 'Logging...' : 'Confirm & Log Payment'),
+          label: Text(
+            land.isDone
+                ? 'Already Paid Off'
+                : _submitting
+                    ? 'Logging...'
+                    : 'Confirm & Log Payment',
+          ),
         ),
         if (_loggedSuccess) ...[
           const SizedBox(height: 12),
@@ -329,7 +368,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Payment logged! Earned +$_projectedXp XP.',
+                    'Payment logged! Earned +$_lastEarnedXp XP.',
                     style: tt.labelMedium?.copyWith(color: cs.onSecondaryContainer),
                   ),
                 ),
@@ -390,9 +429,12 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                           setState(() {
                             _selectedLandId = land.id;
                             _loggedSuccess = false;
+                            _selectedMethod = land.isSpayLater ? 'ShopeePay' : _selectedMethod;
                             if (land.monthlyDue > 0 && land.remainingAmount > 0) {
                               _amountController.text =
-                                  '${land.monthlyDue.clamp(100, land.remainingAmount)}';
+                                  '${math.min(land.monthlyDue, land.remainingAmount)}';
+                            } else if (land.isDone) {
+                              _amountController.clear();
                             }
                           });
                         },
@@ -475,19 +517,33 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  if (selectedLand.monthlyDue > 0 &&
+                      selectedLand.nextInstallmentDue < selectedLand.remainingAmount)
+                    OrchardFilterChip(
+                      label: 'Next Due (${formatPeso(selectedLand.nextInstallmentDue)})',
+                      selected: _amount == selectedLand.nextInstallmentDue,
+                      onTap: () => setState(() {
+                        _loggedSuccess = false;
+                        _amountController.text = '${selectedLand.nextInstallmentDue}';
+                      }),
+                    ),
                   for (final preset in const [500, 1200, 2400])
                     OrchardFilterChip(
                       label: formatPeso(preset),
                       selected: _amount == preset,
-                      onTap: () => setState(() => _amountController.text = '$preset'),
+                      onTap: () => setState(() {
+                        _loggedSuccess = false;
+                        _amountController.text = '$preset';
+                      }),
                     ),
                   if (selectedLand.remainingAmount > 0)
                     OrchardFilterChip(
                       label: 'Pay Full',
                       selected: _amount == selectedLand.remainingAmount,
-                      onTap: () => setState(
-                        () => _amountController.text = '${selectedLand.remainingAmount}',
-                      ),
+                      onTap: () => setState(() {
+                        _loggedSuccess = false;
+                        _amountController.text = '${selectedLand.remainingAmount}';
+                      }),
                     ),
                 ],
               ),
@@ -534,7 +590,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  for (final method in const ['GCash', 'Maya', 'Bank Transfer', 'Cash'])
+                  for (final method in const ['GCash', 'ShopeePay', 'Maya', 'Bank Transfer', 'Cash'])
                     OrchardFilterChip(
                       label: method,
                       selected: _selectedMethod == method,
@@ -548,22 +604,13 @@ class _LogPaymentViewState extends State<LogPaymentView> {
               TextField(
                 controller: _noteController,
                 decoration: const InputDecoration(
-                  hintText: 'e.g. GCash Ref #904821',
+                  hintText: 'e.g. ShopeePay / GCash Ref #904821',
                 ),
               ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: () => setState(() => _receiptAttached = !_receiptAttached),
-                icon: Icon(
-                  _receiptAttached ? Icons.check_circle_outline : Icons.receipt_long,
-                  size: 18,
-                  color: _receiptAttached ? cs.secondary : cs.primary,
-                ),
-                label: Text(
-                  _receiptAttached
-                      ? 'Receipt proof attached (receipt_dec14.png)'
-                      : 'Attach receipt screenshot',
-                ),
+              const SizedBox(height: 8),
+              Text(
+                'Save a transaction reference number above for your records. Receipt image uploads are not yet supported.',
+                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               ),
             ],
           ),

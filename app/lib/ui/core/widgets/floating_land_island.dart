@@ -13,6 +13,7 @@ class FloatingLandIsland extends StatefulWidget {
     this.owners = const [],
     this.height = 192,
     this.showCaretakers = true,
+    this.maxCaretakers = 4,
   });
 
   /// Can be disabled in deterministic widget tests to allow `pumpAndSettle`.
@@ -23,6 +24,7 @@ class FloatingLandIsland extends StatefulWidget {
   final List<LandOwnerShare> owners;
   final double height;
   final bool showCaretakers;
+  final int maxCaretakers;
 
   @override
   State<FloatingLandIsland> createState() => _FloatingLandIslandState();
@@ -51,6 +53,12 @@ class _FloatingLandIslandState extends State<FloatingLandIsland>
 
   /// Exact width/height aspect ratio of each tightly-cropped pixel-art island asset.
   double _islandAspectRatio(String structureType, int stage) {
+    if (structureType == 'spaylater') {
+      if (stage <= 1) return 960 / 572;
+      if (stage == 2) return 960 / 658;
+      if (stage == 3) return 960 / 711;
+      return 960 / 718;
+    }
     if (stage <= 1) return 640 / 447;
     if (stage == 2) return 640 / 543;
     if (stage == 3) {
@@ -74,6 +82,43 @@ class _FloatingLandIslandState extends State<FloatingLandIsland>
   /// Normalized (x, y) anchor points for caretakers standing directly ON the
   /// walkable isometric ground tiles / paths of each stage & structure artwork.
   List<Offset> _caretakerSlots(String structureType, int stage, int count) {
+    if (structureType == 'spaylater') {
+      if (stage <= 1) {
+        return count <= 1
+            ? const [Offset(0.48, 0.44)]
+            : const [
+                Offset(0.42, 0.40),
+                Offset(0.56, 0.50),
+                Offset(0.30, 0.34),
+                Offset(0.66, 0.46),
+                Offset(0.48, 0.58),
+                Offset(0.36, 0.48),
+              ];
+      }
+      if (stage == 2) {
+        return count <= 1
+            ? const [Offset(0.46, 0.56)]
+            : const [
+                Offset(0.46, 0.56),
+                Offset(0.34, 0.50),
+                Offset(0.56, 0.62),
+                Offset(0.40, 0.63),
+                Offset(0.68, 0.61),
+                Offset(0.28, 0.57),
+              ];
+      }
+      // Stages 3 & 4: grand open cobblestone bazaar courtyard
+      return count <= 1
+          ? const [Offset(0.48, 0.54)]
+          : const [
+              Offset(0.48, 0.54),
+              Offset(0.36, 0.50),
+              Offset(0.58, 0.51),
+              Offset(0.28, 0.62),
+              Offset(0.44, 0.60),
+              Offset(0.72, 0.47),
+            ];
+    }
     if (stage <= 1) {
       if (count <= 1) return const [Offset(0.45, 0.48)];
       return const [
@@ -135,7 +180,9 @@ class _FloatingLandIslandState extends State<FloatingLandIsland>
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
     final asset = landStageAssetPath(widget.structureType, widget.stage);
     final aspect = _islandAspectRatio(widget.structureType, widget.stage);
-    final caretakers = widget.showCaretakers ? widget.owners.take(4).toList() : const <LandOwnerShare>[];
+    final caretakers = widget.showCaretakers
+        ? widget.owners.take(widget.maxCaretakers).toList()
+        : const <LandOwnerShare>[];
     final slots = _caretakerSlots(widget.structureType, widget.stage, caretakers.length);
     final islandBoxHeight = (widget.height - 16).clamp(80.0, 400.0);
 
@@ -202,7 +249,10 @@ class _FloatingLandIslandState extends State<FloatingLandIsland>
             Transform.scale(
               scaleX: shadowScale,
               child: Container(
-                width: (islandBoxHeight * aspect * 0.62).clamp(72.0, 200.0),
+                width: (islandBoxHeight * aspect * 0.62).clamp(
+                  72.0,
+                  widget.structureType == 'spaylater' ? 320.0 : 200.0,
+                ),
                 height: 8,
                 decoration: BoxDecoration(
                   color: cs.onSurface.withValues(alpha: 0.12),
@@ -341,6 +391,7 @@ class _FallbackPlotArt extends StatelessWidget {
       'house' => Icons.house,
       'hotel' => Icons.apartment,
       'orchard' => Icons.park,
+      'spaylater' => Icons.storefront,
       _ => Icons.landscape,
     };
     return Container(

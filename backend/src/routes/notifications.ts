@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/require_auth';
 import type { AppEnv } from '../types';
+import { formatShortDate } from '../utils/gamification';
 
 const updateNotificationPrefsSchema = z.object({
   notifyDue3Days: z.boolean().optional(),
@@ -16,28 +17,7 @@ notificationRoutes.use('*', requireAuth);
 notificationRoutes.get('/', async (c) => {
   const userId = c.get('userId');
 
-  const [rowsRes, prefs] = await Promise.all([
-    c.env.DB.prepare(
-      `SELECT id, land_id, category, badge_label, time_label, title, body, amount_label, actor_initials, icon_key, action_label, action_route, is_read, created_at
-       FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 50`
-    )
-      .bind(userId)
-      .all<{
-        id: string;
-        land_id: string | null;
-        category: string;
-        badge_label: string;
-        time_label: string;
-        title: string;
-        body: string;
-        amount_label: string;
-        actor_initials: string;
-        icon_key: string;
-        action_label: string;
-        action_route: string;
-        is_read: number;
-        created_at: string;
-      }>(),
+  const [prefs, activeLandsRes] = await Promise.all([
     c.env.DB.prepare(
       `SELECT notify_due_3_days, notify_co_owner_nudge, notify_weekly_streak, system_notifications_enabled
        FROM user_preferences WHERE user_id = ?`
@@ -49,7 +29,87 @@ notificationRoutes.get('/', async (c) => {
         notify_weekly_streak: number;
         system_notifications_enabled: number;
       }>(),
+    c.env.DB.prepare(
+      `SELECT id, name, plan_type, total_amount, paid_amount, monthly_due, due_date
+       FROM lands WHERE user_id = ? AND category != 'savings' AND paid_amount < total_amount`
+    )
+      .bind(userId)
+      .all<{
+        id: string;
+        name: string;
+        plan_type: string;
+        total_amount: number;
+        paid_amount: number;
+        monthly_due: number;
+        due_date: string;
+      }>(),
   ]);
+
+  // Generate deduplicated in-app due-soon / overdue notifications when enabled
+  if ((prefs?.notify_due_3_days ?? 1) === 1 && activeLandsRes.results.length > 0) {
+    const todayMs = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+    const nowIso = new Date().toISOString();
+    const inserts: D1PreparedStatement[] = [];
+    for (const land of activeLandsRes.results) {
+      const dueMs = Date.parse(`${land.due_date.slice(0, 10)}T00:00:00Z`);
+      if (Number.isNaN(dueMs)) continue;
+      const diffDays = Math.round((dueMs - todayMs) / (24 * 60 * 60 * 1000));
+      if (diffDays <= 3) {
+        const notifId = `due_${land.id}_${land.due_date.slice(0, 10)}`;
+        const remaining = Math.max(0, land.total_amount - land.paid_amount);
+        const amountDue = land.monthly_due > 0 ? Math.min(land.monthly_due, remaining) : remaining;
+        const isOverdue = diffDays < 0;
+        const whenText = isOverdue
+          ? `${Math.abs(diffDays)} day${Math.abs(diffDays) === 1 ? '' : 's'} overdue`
+          : diffDays === 0
+            ? 'Due today'
+            : `Due in ${diffDays} day${diffDays === 1 ? '' : 's'}`;
+        inserts.push(
+          c.env.DB.prepare(
+            `INSERT OR IGNORE INTO notifications
+               (id, user_id, land_id, category, badge_label, time_label, title, body, amount_label, actor_initials, icon_key, action_label, action_route, is_read, created_at)
+             VALUES (?, ?, ?, 'due_soon', ?, ?, ?, ?, ?, '', 'schedule', 'Log Payment', ?, 0, ?)`
+          ).bind(
+            notifId,
+            userId,
+            land.id,
+            isOverdue ? 'Overdue' : 'Due Soon',
+            formatShortDate(land.due_date),
+            `${land.name} is ${whenText.toLowerCase()}`,
+            `Scheduled ${land.plan_type === 'spaylater' ? 'SPayLater bill' : 'installment'} of ₱${amountDue.toLocaleString('en-US')} on ${formatShortDate(land.due_date)}.`,
+            `₱${amountDue.toLocaleString('en-US')} due`,
+            `/pay?landId=${land.id}`,
+            nowIso
+          )
+        );
+      }
+    }
+    if (inserts.length > 0) {
+      await c.env.DB.batch(inserts);
+    }
+  }
+
+  const rowsRes = await c.env.DB.prepare(
+    `SELECT id, land_id, category, badge_label, time_label, title, body, amount_label, actor_initials, icon_key, action_label, action_route, is_read, created_at
+     FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 50`
+  )
+    .bind(userId)
+    .all<{
+      id: string;
+      land_id: string | null;
+      category: string;
+      badge_label: string;
+      time_label: string;
+      title: string;
+      body: string;
+      amount_label: string;
+      actor_initials: string;
+      icon_key: string;
+      action_label: string;
+      action_route: string;
+      is_read: number;
+      created_at: string;
+    }>();
 
   const notifications = rowsRes.results.map((n) => ({
     id: n.id,

@@ -16,6 +16,8 @@ class PayoffCalendarView extends StatelessWidget {
     final events = controller.calendarEvents;
     final upcoming = controller.upcomingDueDates;
     final prefs = controller.preferences;
+    final year = controller.calendarYear;
+    final month = controller.calendarMonth;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -25,6 +27,8 @@ class PayoffCalendarView extends StatelessWidget {
           children: [
             _CalendarHeader(
               isDesktop: isDesktop,
+              year: year,
+              month: month,
               dueCount: upcoming.length,
               dueTotal: controller.dueTotalInMonth,
             ),
@@ -43,7 +47,13 @@ class PayoffCalendarView extends StatelessWidget {
                             children: [
                               Expanded(
                                 flex: 13,
-                                child: _MonthlyCalendarCard(events: events, isDesktop: true),
+                                child: _MonthlyCalendarCard(
+                                  year: year,
+                                  month: month,
+                                  events: events,
+                                  isDesktop: true,
+                                  onSelectMonth: (y, m) => controller.selectCalendarMonth(y, m),
+                                ),
                               ),
                               const SizedBox(width: 20),
                               Expanded(
@@ -60,7 +70,13 @@ class PayoffCalendarView extends StatelessWidget {
                           )
                         : Column(
                             children: [
-                              _MonthlyCalendarCard(events: events, isDesktop: false),
+                              _MonthlyCalendarCard(
+                                year: year,
+                                month: month,
+                                events: events,
+                                isDesktop: false,
+                                onSelectMonth: (y, m) => controller.selectCalendarMonth(y, m),
+                              ),
                               const SizedBox(height: 16),
                               _UpcomingDueCard(upcoming: upcoming),
                               const SizedBox(height: 16),
@@ -82,11 +98,15 @@ class PayoffCalendarView extends StatelessWidget {
 class _CalendarHeader extends StatelessWidget {
   const _CalendarHeader({
     required this.isDesktop,
+    required this.year,
+    required this.month,
     required this.dueCount,
     required this.dueTotal,
   });
 
   final bool isDesktop;
+  final int year;
+  final int month;
   final int dueCount;
   final int dueTotal;
 
@@ -94,12 +114,7 @@ class _CalendarHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final now = DateTime.now();
-    const months = [
-      'January', 'February', 'March', 'April', 'May', 'June',
-      'July', 'August', 'September', 'October', 'November', 'December',
-    ];
-    final monthTitle = '${months[now.month - 1]} ${now.year}';
+    final monthTitle = formatMonthYear(year, month);
 
     return Container(
       padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 16, vertical: 14),
@@ -147,31 +162,33 @@ class _CalendarHeader extends StatelessWidget {
 }
 
 class _MonthlyCalendarCard extends StatelessWidget {
-  const _MonthlyCalendarCard({required this.events, required this.isDesktop});
+  const _MonthlyCalendarCard({
+    required this.year,
+    required this.month,
+    required this.events,
+    required this.isDesktop,
+    required this.onSelectMonth,
+  });
 
+  final int year;
+  final int month;
   final List<CalendarEvent> events;
   final bool isDesktop;
+  final void Function(int year, int month) onSelectMonth;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final now = DateTime.now();
-    const months = [
-      'January', 'February', 'March', 'April', 'May', 'June',
-      'July', 'August', 'September', 'October', 'November', 'December',
-    ];
-    const shortMonths = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-    ];
-    final monthTitle = '${months[now.month - 1]} ${now.year}';
-    final todayLabel = 'Today (${shortMonths[now.month - 1]} ${now.day})';
+    final isCurrentMonth = year == now.year && month == now.month;
+    final monthTitle = formatMonthYear(year, month);
+    final todayLabel = 'Today (${kShortMonths[now.month - 1]} ${now.day})';
 
-    final firstOfMonth = DateTime(now.year, now.month, 1);
+    final firstOfMonth = DateTime(year, month, 1);
     final leadingBlanks = firstOfMonth.weekday % 7; // Sunday = 0
-    final daysInMonth = DateTime(now.year, now.month + 1, 0).day;
-    final prevMonthDays = DateTime(now.year, now.month, 0).day;
+    final daysInMonth = DateTime(year, month + 1, 0).day;
+    final prevMonthDays = DateTime(year, month, 0).day;
 
     final cells = <(int day, bool inMonth)>[
       for (var i = leadingBlanks - 1; i >= 0; i--) (prevMonthDays - i, false),
@@ -196,25 +213,56 @@ class _MonthlyCalendarCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 6,
-            children: [
-              Text(monthTitle, style: tt.titleLarge),
-              Wrap(
-                spacing: 12,
-                runSpacing: 4,
-                children: [
-                  _LegendDot(color: cs.primary, label: isDesktop ? todayLabel : 'Due date'),
-                  if (isDesktop) ...[
-                    _LegendDot(color: cs.error, label: 'Due Date'),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Previous month',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => onSelectMonth(year, month - 1),
+                      icon: const Icon(Icons.chevron_left),
+                    ),
+                    Text(monthTitle, style: tt.titleLarge),
+                    IconButton(
+                      tooltip: 'Next month',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => onSelectMonth(year, month + 1),
+                      icon: const Icon(Icons.chevron_right),
+                    ),
+                    if (!isCurrentMonth) ...[
+                      const SizedBox(width: 4),
+                      TextButton(
+                        onPressed: () => onSelectMonth(now.year, now.month),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text('Today'),
+                      ),
+                    ],
+                  ],
+                ),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 4,
+                  children: [
+                    if (isDesktop) _LegendDot(color: cs.primary, label: todayLabel),
+                    _LegendDot(color: cs.error, label: 'Due'),
+                    _LegendDot(color: cs.tertiary, label: 'Bill Ready'),
                     _LegendDot(color: cs.secondary, label: 'Paid'),
                   ],
-                ],
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 14),
           Row(
@@ -243,9 +291,10 @@ class _MonthlyCalendarCard extends StatelessWidget {
             ),
             itemBuilder: (context, index) {
               final (day, inMonth) = cells[index];
-              final isToday = inMonth && day == now.day;
+              final isToday = inMonth && isCurrentMonth && day == now.day;
               final dayEvents = inMonth ? (eventsByDay[day] ?? const <CalendarEvent>[]) : const <CalendarEvent>[];
               final hasDue = dayEvents.any((e) => e.type == 'due');
+              final hasStatement = dayEvents.any((e) => e.type == 'statement');
               final hasPaid = dayEvents.any((e) => e.type == 'paid');
 
               return InkWell(
@@ -260,16 +309,20 @@ class _MonthlyCalendarCard extends StatelessWidget {
                         ? cs.primary.withValues(alpha: 0.14)
                         : hasDue
                             ? cs.errorContainer.withValues(alpha: 0.35)
-                            : hasPaid
-                                ? cs.secondaryContainer.withValues(alpha: 0.35)
-                                : cs.surfaceContainerLowest,
+                            : hasStatement
+                                ? cs.tertiaryContainer.withValues(alpha: 0.18)
+                                : hasPaid
+                                    ? cs.secondaryContainer.withValues(alpha: 0.35)
+                                    : cs.surfaceContainerLowest,
                     borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
                     border: Border.all(
                       color: isToday
                           ? cs.primary
                           : hasDue
                               ? cs.error.withValues(alpha: 0.4)
-                              : cs.outlineVariant.withValues(alpha: inMonth ? 0.8 : 0.3),
+                              : hasStatement
+                                  ? cs.tertiary.withValues(alpha: 0.4)
+                                  : cs.outlineVariant.withValues(alpha: inMonth ? 0.8 : 0.3),
                     ),
                   ),
                   child: Column(
@@ -293,29 +346,47 @@ class _MonthlyCalendarCard extends StatelessWidget {
                           child: Align(
                             alignment: Alignment.bottomLeft,
                             child: Text(
-                              dayEvents.first.label,
+                              dayEvents.length > 1
+                                  ? '${dayEvents.first.label} +${dayEvents.length - 1}'
+                                  : dayEvents.first.label,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: tt.labelSmall?.copyWith(
                                 fontSize: 10,
-                                color: hasDue ? cs.error : cs.secondary,
+                                color: hasDue
+                                    ? cs.error
+                                    : hasStatement
+                                        ? cs.tertiary
+                                        : cs.secondary,
                               ),
                             ),
                           ),
                         )
-                      else if (!isDesktop && (hasDue || hasPaid))
+                      else if (!isDesktop && (hasDue || hasStatement || hasPaid))
                         Padding(
                           padding: const EdgeInsets.only(top: 3),
                           child: Row(
                             children: [
-                              Container(
-                                width: 6,
-                                height: 6,
-                                decoration: BoxDecoration(
-                                  color: hasDue ? cs.primary : cs.secondary,
-                                  shape: BoxShape.circle,
+                              if (hasDue)
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  margin: const EdgeInsets.only(right: 2),
+                                  decoration: BoxDecoration(color: cs.error, shape: BoxShape.circle),
                                 ),
-                              ),
+                              if (hasStatement)
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  margin: const EdgeInsets.only(right: 2),
+                                  decoration: BoxDecoration(color: cs.tertiary, shape: BoxShape.circle),
+                                ),
+                              if (hasPaid)
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(color: cs.secondary, shape: BoxShape.circle),
+                                ),
                             ],
                           ),
                         ),
@@ -399,7 +470,9 @@ class _UpcomingDueCard extends StatelessWidget {
                             style: tt.labelSmall?.copyWith(color: cs.primary),
                           ),
                           Text(
-                            item.dueDateLabel.split(' ').last,
+                            item.dueDateLabel.contains(' ')
+                                ? item.dueDateLabel.split(' ').last
+                                : '',
                             style: LoanOwnerTheme.monoMd(context),
                           ),
                         ],

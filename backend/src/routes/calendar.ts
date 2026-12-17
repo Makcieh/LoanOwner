@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/require_auth';
 import type { AppEnv } from '../types';
-import { computeStageInfo } from '../utils/gamification';
+import { buildInstallmentSchedule, computeStageInfo } from '../utils/gamification';
 import { loadEnrichedLands } from './lands';
 
 const updatePrefsSchema = z.object({
@@ -42,30 +42,58 @@ calendarRoutes.get('/', async (c) => {
   ]);
 
   const activeLoanLands = lands.filter((l) => l.category !== 'savings' && l.remainingAmount > 0);
-  const dueInMonthLands = activeLoanLands.filter((l) => l.dueDate.startsWith(monthPrefix));
-  const dueTotalInMonth = dueInMonthLands.reduce((sum, l) => sum + (l.monthlyDue || l.remainingAmount), 0);
+  let dueTotalInMonth = 0;
 
   const events: Array<{
     day: number;
-    type: 'due' | 'paid';
+    type: 'due' | 'paid' | 'statement';
     landId: string;
     landName: string;
     amount: number;
     label: string;
   }> = [];
 
-  for (const land of dueInMonthLands) {
-    const day = Number(land.dueDate.slice(8, 10));
-    if (!Number.isNaN(day)) {
-      const dueAmt = land.monthlyDue || land.remainingAmount;
-      events.push({
-        day,
-        type: 'due',
-        landId: land.id,
-        landName: land.name,
-        amount: dueAmt,
-        label: `${land.name} ₱${dueAmt.toLocaleString('en-US')}`,
-      });
+  for (const land of activeLoanLands) {
+    const schedule = buildInstallmentSchedule({
+      planType: land.planType,
+      totalAmount: land.totalAmount,
+      paidAmount: land.paidAmount,
+      monthlyDue: land.monthlyDue,
+      termMonths: land.termMonths,
+      firstDueDate: land.firstDueDate,
+      billingDay: land.billingDay,
+    });
+    for (const row of schedule) {
+      if (!row.isPaid && row.dueDate.startsWith(monthPrefix)) {
+        const day = Number(row.dueDate.slice(8, 10));
+        const dueAmt = Math.max(0, row.amount - row.paidAmount);
+        if (!Number.isNaN(day) && dueAmt > 0) {
+          dueTotalInMonth += dueAmt;
+          const suffix = land.termMonths > 1 ? ` (${row.index}/${land.termMonths})` : '';
+          events.push({
+            day,
+            type: 'due',
+            landId: land.id,
+            landName: land.name,
+            amount: dueAmt,
+            label: `${land.name}${suffix} ₱${dueAmt.toLocaleString('en-US')}`,
+          });
+        }
+      }
+      if (!row.isPaid && row.statementDate && row.statementDate.startsWith(monthPrefix)) {
+        const sDay = Number(row.statementDate.slice(8, 10));
+        const dueAmt = Math.max(0, row.amount - row.paidAmount);
+        if (!Number.isNaN(sDay) && dueAmt > 0) {
+          events.push({
+            day: sDay,
+            type: 'statement',
+            landId: land.id,
+            landName: land.name,
+            amount: dueAmt,
+            label: `${land.name} Bill Ready`,
+          });
+        }
+      }
     }
   }
 
@@ -94,7 +122,7 @@ calendarRoutes.get('/', async (c) => {
         structureType: l.structureType,
         dueDate: l.dueDate,
         dueDateLabel: l.dueDateLabel,
-        amountDue: l.monthlyDue || l.remainingAmount,
+        amountDue: l.monthlyDue > 0 ? Math.min(l.monthlyDue, l.remainingAmount) : l.remainingAmount,
         stage: stage.stage,
         stageLabel: stage.label,
         sharedWithInitials: coOwners,

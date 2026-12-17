@@ -1,6 +1,8 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../../data/repositories/loanowner_controller.dart';
+import '../../../data/services/cloudflare_api_client.dart';
 import '../../../domain/models/models.dart';
 import '../theme/loanowner_theme.dart';
 import '../utils/formatters.dart';
@@ -24,15 +26,17 @@ class _QuickPaymentDialog extends StatefulWidget {
 
 class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
   late final TextEditingController _amountController;
+  late String _selectedMethod;
+  String? _selectedPayerId;
   bool _submitting = false;
 
   @override
   void initState() {
     super.initState();
-    final defaultAmt = widget.land.monthlyDue > 0
-        ? widget.land.monthlyDue.clamp(100, widget.land.remainingAmount.clamp(100, 1000000))
-        : widget.land.remainingAmount.clamp(100, 2400);
-    _amountController = TextEditingController(text: '$defaultAmt');
+    _selectedMethod = widget.land.isSpayLater ? 'ShopeePay' : 'GCash';
+    _selectedPayerId = widget.land.owners.where((o) => o.isSelf).firstOrNull?.caretakerId;
+    final defaultAmt = widget.land.nextInstallmentDue;
+    _amountController = TextEditingController(text: defaultAmt > 0 ? '$defaultAmt' : '');
   }
 
   @override
@@ -104,6 +108,15 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  if (widget.land.monthlyDue > 0 &&
+                      widget.land.nextInstallmentDue < widget.land.remainingAmount)
+                    OrchardFilterChip(
+                      label: 'Next Due (${formatPeso(widget.land.nextInstallmentDue)})',
+                      selected: _enteredAmount == widget.land.nextInstallmentDue,
+                      onTap: () => setState(
+                        () => _amountController.text = '${widget.land.nextInstallmentDue}',
+                      ),
+                    ),
                   for (final preset in [1000, 2500, 5000])
                     OrchardFilterChip(
                       label: formatPeso(preset),
@@ -120,6 +133,48 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                   ),
                 ],
               ),
+              if (widget.land.owners.length > 1) ...[
+                const SizedBox(height: 12),
+                Text('Who paid?', style: tt.labelMedium),
+                const SizedBox(height: 6),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final o in widget.land.owners) ...[
+                        OrchardFilterChip(
+                          label: o.isSelf ? 'You (${o.initials})' : o.name,
+                          selected: _selectedPayerId == o.caretakerId,
+                          onTap: () => setState(() {
+                            _selectedPayerId = o.caretakerId;
+                            final ownerLeft = math.max(0, o.shareAmount - o.paidAmount);
+                            if (!o.isSelf && ownerLeft > 0) {
+                              _amountController.text = '$ownerLeft';
+                            }
+                          }),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final method in const ['GCash', 'ShopeePay', 'Maya', 'Bank Transfer', 'Cash']) ...[
+                      OrchardFilterChip(
+                        label: method,
+                        selected: _selectedMethod == method,
+                        onTap: () => setState(() => _selectedMethod = method),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                  ],
+                ),
+              ),
               const SizedBox(height: 18),
               Container(
                 padding: const EdgeInsets.all(14),
@@ -131,17 +186,20 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        Text('Stages of the Land', style: tt.titleSmall),
-                        Text(
-                          'Stage ${widget.land.stage} → Stage ${projectedStage.stage}',
-                          style: tt.labelMedium?.copyWith(color: cs.primary),
-                        ),
-                      ],
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          Text('Stages of the Land', style: tt.titleSmall),
+                          Text(
+                            'Stage ${widget.land.stage} → Stage ${projectedStage.stage}',
+                            style: tt.labelMedium?.copyWith(color: cs.primary),
+                          ),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 10),
                     for (final row in const [
@@ -203,26 +261,41 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                   ),
                   const SizedBox(width: 10),
                   FilledButton(
-                    onPressed: _submitting || _enteredAmount <= 0
+                    onPressed: _submitting || _enteredAmount <= 0 || widget.land.isDone
                         ? null
                         : () async {
                             setState(() => _submitting = true);
-                            final (_, xp, upgraded) = await controller.logPayment(
-                              landId: widget.land.id,
-                              amount: _enteredAmount,
-                              method: 'GCash',
-                            );
-                            if (!context.mounted) return;
-                            Navigator.of(context).pop();
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  upgraded
-                                      ? 'Payment logged! +$xp XP & ${widget.land.name} evolved to Stage ${projectedStage.stage}!'
-                                      : 'Payment logged! Earned +$xp XP.',
+                            try {
+                              final (updated, xp, upgraded) = await controller.logPayment(
+                                landId: widget.land.id,
+                                caretakerId: _selectedPayerId,
+                                amount: _enteredAmount,
+                                method: _selectedMethod,
+                              );
+                              if (!context.mounted) return;
+                              Navigator.of(context).pop();
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    upgraded
+                                        ? 'Payment logged! +$xp XP & ${updated.name} evolved to Stage ${updated.stage}!'
+                                        : 'Payment logged! Earned +$xp XP.',
+                                  ),
                                 ),
-                              ),
-                            );
+                              );
+                            } catch (e) {
+                              if (!context.mounted) return;
+                              final msg = e is ApiException
+                                  ? e.message
+                                  : e is StateError
+                                      ? e.message
+                                      : 'Unable to log payment right now.';
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(msg)),
+                              );
+                            } finally {
+                              if (mounted) setState(() => _submitting = false);
+                            }
                           },
                     child: const Text('Confirm Payment'),
                   ),

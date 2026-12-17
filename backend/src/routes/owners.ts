@@ -11,6 +11,13 @@ const inviteOwnerSchema = z.object({
   colorTone: z.enum(['primary', 'secondary', 'tertiary']).default('secondary'),
 });
 
+const updateOwnerSchema = z.object({
+  name: z.string().trim().min(2).max(80).optional(),
+  roleTitle: z.string().trim().min(2).max(40).optional(),
+  avatarKey: z.enum(['farmer', 'gardener', 'builder', 'harvester']).optional(),
+  colorTone: z.enum(['primary', 'secondary', 'tertiary']).optional(),
+});
+
 export const ownerRoutes = new Hono<AppEnv>();
 ownerRoutes.use('*', requireAuth);
 
@@ -99,7 +106,11 @@ ownerRoutes.get('/', async (c) => {
     };
   });
 
-  const sharedLandsCount = landsRes.results.filter((l) => l.category === 'shared' || l.category === 'savings').length;
+  const ownerCountByLand = new Map<string, number>();
+  for (const s of sharesRes.results) {
+    ownerCountByLand.set(s.land_id, (ownerCountByLand.get(s.land_id) ?? 0) + 1);
+  }
+  const sharedLandsCount = landsRes.results.filter((l) => (ownerCountByLand.get(l.id) ?? 0) > 1).length;
   const soloLandsCount = Math.max(0, landsRes.results.length - sharedLandsCount);
 
   return c.json({
@@ -169,4 +180,86 @@ ownerRoutes.post('/', async (c) => {
     },
     201
   );
+});
+
+ownerRoutes.patch('/:id', async (c) => {
+  const userId = c.get('userId');
+  const caretakerId = c.req.param('id');
+  const body = await c.req.json().catch(() => null);
+  const parsed = updateOwnerSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid caretaker update payload', details: parsed.error.flatten() }, 400);
+  }
+
+  const existing = await c.env.DB.prepare(
+    `SELECT id, name, initials, role_title, avatar_key, color_tone, is_self FROM caretakers WHERE id = ? AND user_id = ?`
+  )
+    .bind(caretakerId, userId)
+    .first<{
+      id: string;
+      name: string;
+      initials: string;
+      role_title: string;
+      avatar_key: string;
+      color_tone: string;
+      is_self: number;
+    }>();
+
+  if (!existing) return c.json({ error: 'Caretaker not found' }, 404);
+
+  const nextName = parsed.data.name ?? existing.name;
+  const nextInitials = parsed.data.name ? deriveInitials(nextName) : existing.initials;
+
+  await c.env.DB.prepare(
+    `UPDATE caretakers SET name = ?, initials = ?, role_title = ?, avatar_key = ?, color_tone = ? WHERE id = ? AND user_id = ?`
+  )
+    .bind(
+      nextName,
+      nextInitials,
+      parsed.data.roleTitle ?? existing.role_title,
+      parsed.data.avatarKey ?? existing.avatar_key,
+      parsed.data.colorTone ?? existing.color_tone,
+      caretakerId,
+      userId
+    )
+    .run();
+
+  return c.json({ updated: true, id: caretakerId });
+});
+
+ownerRoutes.delete('/:id', async (c) => {
+  const userId = c.get('userId');
+  const caretakerId = c.req.param('id');
+
+  const existing = await c.env.DB.prepare(
+    `SELECT id, is_self FROM caretakers WHERE id = ? AND user_id = ?`
+  )
+    .bind(caretakerId, userId)
+    .first<{ id: string; is_self: number }>();
+
+  if (!existing) return c.json({ error: 'Caretaker not found' }, 404);
+  if (existing.is_self === 1) {
+    return c.json({ error: 'Cannot remove your own caretaker profile' }, 400);
+  }
+
+  const payCount = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS cnt FROM payments WHERE user_id = ? AND caretaker_id = ?`
+  )
+    .bind(userId, caretakerId)
+    .first<{ cnt: number }>();
+  if ((payCount?.cnt ?? 0) > 0) {
+    return c.json({ error: 'Cannot remove a caretaker with logged payments. Delete their payments first.' }, 400);
+  }
+
+  await c.env.DB.batch([
+    c.env.DB.prepare(`DELETE FROM caretakers WHERE id = ? AND user_id = ?`).bind(caretakerId, userId),
+    c.env.DB.prepare(
+      `UPDATE lands
+       SET category = 'my_lands', updated_at = ?
+       WHERE user_id = ? AND category = 'shared'
+         AND (SELECT COUNT(*) FROM land_owners lo WHERE lo.land_id = lands.id) <= 1`
+    ).bind(new Date().toISOString(), userId),
+  ]);
+
+  return c.json({ deleted: true, id: caretakerId });
 });

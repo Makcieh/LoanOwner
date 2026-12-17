@@ -25,18 +25,21 @@ interface UserRow {
   password_hash: string;
   password_salt: string;
   xp: number;
+  lifetime_xp: number;
   world_level: number;
   streak_days: number;
 }
 
 function formatUserResponse(row: Omit<UserRow, 'password_hash' | 'password_salt'>) {
   const nextLevelXp = Math.max(XP_PER_LEVEL, row.world_level * XP_PER_LEVEL);
+  const lifetimeXp = Math.max(row.lifetime_xp ?? 0, row.xp, (row.world_level - 1) * XP_PER_LEVEL);
   return {
     id: row.id,
     fullName: row.full_name,
     initials: row.initials,
     email: row.email,
     xp: row.xp,
+    lifetimeXp,
     worldLevel: row.world_level,
     nextLevelXp,
     streakDays: row.streak_days,
@@ -64,8 +67,8 @@ authRoutes.post('/signup', async (c) => {
   const now = new Date().toISOString();
 
   await c.env.DB.prepare(
-    `INSERT INTO users (id, full_name, initials, email, password_hash, password_salt, xp, world_level, streak_days, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 0, 1, 0, ?)`
+    `INSERT INTO users (id, full_name, initials, email, password_hash, password_salt, xp, lifetime_xp, world_level, streak_days, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 0, 0, 1, 0, ?)`
   )
     .bind(userId, fullName, initials, email, hash, salt, now)
     .run();
@@ -84,6 +87,7 @@ authRoutes.post('/signup', async (c) => {
         initials,
         email,
         xp: 0,
+        lifetime_xp: 0,
         world_level: 1,
         streak_days: 0,
       }),
@@ -101,7 +105,7 @@ authRoutes.post('/signin', async (c) => {
 
   const { email, password } = parsed.data;
   const user = await c.env.DB.prepare(
-    `SELECT id, full_name, initials, email, password_hash, password_salt, xp, world_level, streak_days
+    `SELECT id, full_name, initials, email, password_hash, password_salt, xp, lifetime_xp, world_level, streak_days
      FROM users WHERE email = ?`
   )
     .bind(email)
@@ -128,7 +132,7 @@ authRoutes.post('/signin', async (c) => {
 authRoutes.get('/me', requireAuth, async (c) => {
   const userId = c.get('userId');
   const user = await c.env.DB.prepare(
-    `SELECT id, full_name, initials, email, xp, world_level, streak_days
+    `SELECT id, full_name, initials, email, xp, lifetime_xp, world_level, streak_days
      FROM users WHERE id = ?`
   )
     .bind(userId)

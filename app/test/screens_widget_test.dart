@@ -101,25 +101,40 @@ void main() {
       expect(populated.lands.first.paidAmount, greaterThan(4000));
     });
 
-    testWidgets('4. Create Land (Mobile & Web) plants a real land from empty fields', (tester) async {
+    testWidgets('4. Create Land (Mobile & Web) plants Loan, SPayLater, and Savings cleanly', (tester) async {
       await pumpRoute(tester, route: '/create', viewport: mobileSize);
       expect(find.text('Claim New Land'), findsOneWidget);
       expect(find.text('What is this Loan?'), findsOneWidget);
 
+      // Switch to SPayLater & Savings on mobile to verify no layout overflow
+      await tester.tap(find.text('SPayLater'));
+      await tester.pumpAndSettle();
+      expect(find.text('What is this SPayLater Order?'), findsOneWidget);
+      expect(find.text('0% Interest Promo'), findsOneWidget);
+
+      await tester.tap(find.text('Savings'));
+      await tester.pumpAndSettle();
+      expect(find.text('What are you Saving For?'), findsOneWidget);
+
+      // Web: create an SLoan with a 12-month custom ₱500/mo plan
       final ctrl = LoanOwnerController(startAuthenticated: true);
       await pumpRoute(tester, route: '/create', viewport: webSize, controller: ctrl);
       await tester.enterText(find.byType(TextField).at(0), 'Emergency Fund');
       await tester.pumpAndSettle();
-      await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, -600));
+      final chip15k = find.text('₱15,000');
+      await tester.ensureVisible(chip15k);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('₱15,000'));
+      await tester.tap(chip15k);
       await tester.pumpAndSettle();
-      await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, 600));
+      final claimBtn = find.text('Claim & Plant Land');
+      await tester.ensureVisible(claimBtn);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Claim & Plant Land'));
+      await tester.tap(claimBtn);
       await tester.pumpAndSettle();
       expect(find.text('Land planted! Ready on your Land Map.'), findsOneWidget);
       expect(ctrl.lands.length, 1);
+      expect(ctrl.lands.first.termMonths, 6);
+      expect(ctrl.lands.first.monthlyDue, 2500);
     });
 
     testWidgets('5. Land Detail (Mobile & Web)', (tester) async {
@@ -136,7 +151,7 @@ void main() {
 
     testWidgets('6. Land Owners (Mobile & Web) invites caretaker from clean start', (tester) async {
       await pumpRoute(tester, route: '/owners', viewport: mobileSize);
-      expect(find.text('1 People'), findsOneWidget);
+      expect(find.text('1 Person'), findsOneWidget);
 
       final ctrl = LoanOwnerController(startAuthenticated: true);
       await pumpRoute(tester, route: '/owners', viewport: webSize, controller: ctrl);
@@ -144,6 +159,7 @@ void main() {
       await tester.tap(find.text('Invite'));
       await tester.pumpAndSettle();
       expect(find.text('Liza Cruz'), findsOneWidget);
+      expect(find.text('2 People'), findsOneWidget);
     });
 
     testWidgets('7. Payoff Quests (Mobile & Web) claims ready onboarding quest', (tester) async {
@@ -236,10 +252,132 @@ void main() {
       expect(find.text('Download Android APK'), findsOneWidget);
       expect(find.text('Copy Link'), findsOneWidget);
 
-      // Switching to Custom / LAN IP shows editable URL field
-      await tester.tap(find.text('Custom / LAN IP'));
+      // Displays Google Drive link directly without source toggle chips or custom URL input
+      expect(find.text(ApkDownloadConfig.googleDriveUrl), findsOneWidget);
+      expect(find.text('This Web Host'), findsNothing);
+      expect(find.text('GitHub Release'), findsNothing);
+      expect(find.text('Custom / LAN IP'), findsNothing);
+      expect(find.text('APK URL (LAN IP or public URL)'), findsNothing);
+    });
+    testWidgets('14. SPayLater detail, invalid land ID, calendar navigation, and mobile menu', (tester) async {
+      final ctrl = LoanOwnerController(startAuthenticated: true);
+      final spay = await ctrl.createLand(
+        name: 'Shopee Keyboard',
+        purpose: 'Gadgets',
+        category: 'my_lands',
+        planType: 'spaylater',
+        structureType: 'farm',
+        principalAmount: 3000,
+        totalAmount: 3000,
+        termMonths: 3,
+        monthlyDue: 1000,
+        isZeroInterest: true,
+        billingDay: 5,
+        shopName: 'Shopee Mall',
+        dueDate: '2027-01-05',
+        products: const [LandProduct(id: 'p1', name: 'Mechanical Keyboard', amount: 3000)],
+        owners: const [],
+      );
+
+      // SPayLater detail renders schedule & statement date
+      await pumpRoute(tester, route: '/lands/${spay.id}', viewport: webSize, controller: ctrl);
+      expect(find.text('SPayLater Plan & Bills'), findsOneWidget);
+      expect(find.text('Shopee Mall'), findsOneWidget);
+      expect(find.text('Installment Schedule'), findsOneWidget);
+
+      // Invalid land ID shows "Land not found" instead of falling back to another land
+      await pumpRoute(tester, route: '/lands/does-not-exist', viewport: mobileSize, controller: ctrl);
+      expect(find.text('Land not found'), findsOneWidget);
+
+      // Calendar month navigation works
+      await pumpRoute(tester, route: '/calendar', viewport: webSize, controller: ctrl);
+      final initialMonth = ctrl.calendarMonth;
+      await tester.tap(find.byTooltip('Next month'));
       await tester.pumpAndSettle();
-      expect(find.text('APK URL (LAN IP or public URL)'), findsOneWidget);
+      expect(ctrl.calendarMonth, (initialMonth % 12) + 1);
+
+      // Mobile menu exposes theme toggle
+      await pumpRoute(tester, route: '/', viewport: mobileSize, controller: ctrl);
+      await tester.tap(find.byTooltip('Account & theme'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dark Orchard'));
+      await tester.pumpAndSettle();
+      expect(ctrl.themeMode, ThemeMode.dark);
+    });
+
+    testWidgets('15. Huge SPayLater Hub banner, Create Land hub notice, and Add Order for friend', (tester) async {
+      final ctrl = LoanOwnerController(startAuthenticated: true);
+      final hub = await ctrl.createLand(
+        name: 'SPayLater Hub',
+        purpose: 'Shopping',
+        category: 'my_lands',
+        planType: 'spaylater',
+        structureType: 'spaylater',
+        principalAmount: 3000,
+        totalAmount: 3000,
+        termMonths: 3,
+        monthlyDue: 1000,
+        isZeroInterest: true,
+        billingDay: 5,
+        dueDate: '2027-01-05',
+        products: const [
+          LandProduct(
+            id: 'p1',
+            name: 'Running Shoes',
+            amount: 3000,
+            termMonths: 3,
+            monthlyDue: 1000,
+            totalAmount: 3000,
+            isZeroInterest: true,
+          ),
+        ],
+        owners: const [],
+      );
+
+      // Map renders full-width SPayLater banner on both web & mobile with Add Order CTA
+      await pumpRoute(tester, route: '/', viewport: webSize, controller: ctrl);
+      expect(find.text('SPayLater Hub'), findsOneWidget);
+      expect(find.text('Add Order'), findsOneWidget);
+
+      await pumpRoute(tester, route: '/', viewport: mobileSize, controller: ctrl);
+      expect(find.text('SPayLater Hub'), findsOneWidget);
+      expect(find.text('Add Order'), findsOneWidget);
+
+      // Create Land shows existing-hub banner & switches button to Add to SPayLater Hub
+      await pumpRoute(tester, route: '/create', viewport: webSize, controller: ctrl);
+      await tester.tap(find.text('SPayLater'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('SPayLater uses one shared hub'), findsOneWidget);
+      expect(find.text('Add to SPayLater Hub'), findsOneWidget);
+
+      // Open Add Order dialog on Detail, add a new friend Carlo + Tablet, verify total auto-updates
+      await pumpRoute(tester, route: '/lands/${hub.id}', viewport: webSize, controller: ctrl);
+      await tester.tap(find.text('Add Order'));
+      await tester.pumpAndSettle();
+      expect(find.text('Add SPayLater Order'), findsOneWidget);
+
+      await tester.tap(find.text('+ New Person'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Friend\'s name (e.g. Carlo)'), 'Carlo');
+      await tester.tap(find.widgetWithText(FilledButton, 'Add').first);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'e.g. Samsung Galaxy Tab, Running Shoes'),
+        'Tablet',
+      );
+      await tester.enterText(find.widgetWithText(TextField, '12000'), '12000');
+      await tester.pumpAndSettle();
+
+      final addBtn = find.text('Add & Update Total');
+      await tester.ensureVisible(addBtn);
+      await tester.tap(addBtn);
+      await tester.pumpAndSettle();
+
+      final updated = ctrl.findLand(hub.id)!;
+      expect(updated.totalAmount, 15000);
+      expect(updated.products.length, 2);
+      expect(updated.owners.any((o) => o.name == 'Carlo' && o.shareAmount == 12000), isTrue);
     });
   });
 }

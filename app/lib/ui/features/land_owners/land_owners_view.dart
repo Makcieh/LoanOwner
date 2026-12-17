@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../../data/repositories/loanowner_controller.dart';
+import '../../../data/services/cloudflare_api_client.dart';
 import '../../../domain/models/models.dart';
 import '../../core/theme/loanowner_theme.dart';
 import '../../core/utils/formatters.dart';
@@ -16,6 +17,8 @@ class LandOwnersView extends StatefulWidget {
 
 class _LandOwnersViewState extends State<LandOwnersView> {
   final _inviteController = TextEditingController();
+  String _selectedRole = 'Co-owner';
+  String _selectedAvatar = 'gardener';
   bool _inviting = false;
 
   @override
@@ -26,17 +29,71 @@ class _LandOwnersViewState extends State<LandOwnersView> {
 
   Future<void> _invite(LoanOwnerController controller) async {
     final name = _inviteController.text.trim();
-    if (name.length < 2) return;
+    if (name.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter at least 2 characters for the name.')),
+      );
+      return;
+    }
     setState(() => _inviting = true);
-    final ct = await controller.inviteCaretaker(name);
-    if (!mounted) return;
-    setState(() {
-      _inviting = false;
+    try {
+      final ct = await controller.inviteCaretaker(
+        name,
+        roleTitle: _selectedRole,
+        avatarKey: _selectedAvatar,
+      );
+      if (!mounted) return;
       _inviteController.clear();
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Invited ${ct.name} (${ct.initials}) to your world!')),
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Invited ${ct.name} (${ct.initials}) to your world!')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is ApiException ? e.message : 'Unable to invite caretaker.')),
+      );
+    } finally {
+      if (mounted) setState(() => _inviting = false);
+    }
+  }
+
+  Future<void> _confirmDelete(LoanOwnerController controller, Caretaker ct) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Remove ${ct.name}?'),
+        content: const Text(
+          'This removes the caretaker from your world and unassigns them from lands (only allowed if they have no logged payments).',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
     );
+    if (ok != true || !mounted) return;
+    try {
+      await controller.deleteCaretaker(ct.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Removed ${ct.name}.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e is ApiException
+          ? e.message
+          : e is StateError
+              ? e.message
+              : 'Unable to remove caretaker.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
   }
 
   @override
@@ -70,9 +127,10 @@ class _LandOwnersViewState extends State<LandOwnersView> {
                               Expanded(
                                 child: MetricSummaryCard(
                                   label: 'Active Caretakers',
-                                  value: '${summary.activeCaretakers} People',
+                                  value:
+                                      '${summary.activeCaretakers} ${summary.activeCaretakers == 1 ? 'Person' : 'People'}',
                                   subtitle:
-                                      'Across ${summary.sharedLandsCount} shared lands & ${summary.soloLandsCount} solo plot',
+                                      'Across ${summary.sharedLandsCount} shared ${summary.sharedLandsCount == 1 ? 'land' : 'lands'} & ${summary.soloLandsCount} solo ${summary.soloLandsCount == 1 ? 'plot' : 'plots'}',
                                 ),
                               ),
                               const SizedBox(width: 16),
@@ -137,6 +195,7 @@ class _LandOwnersViewState extends State<LandOwnersView> {
                                   Expanded(
                                     child: TextField(
                                       controller: _inviteController,
+                                      onSubmitted: (_) => _invite(controller),
                                       decoration: InputDecoration(
                                         hintText: isDesktop
                                             ? 'Full name (e.g. Liza Cruz)'
@@ -150,6 +209,37 @@ class _LandOwnersViewState extends State<LandOwnersView> {
                                     icon: const Icon(Icons.person_add, size: 18),
                                     label: const Text('Invite'),
                                   ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final role in const ['Co-owner', 'Co-borrower', 'Lender', 'Saver'])
+                                    OrchardFilterChip(
+                                      label: role,
+                                      selected: _selectedRole == role,
+                                      onTap: () => setState(() => _selectedRole = role),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final entry in const [
+                                    ('gardener', 'Gardener'),
+                                    ('builder', 'Builder'),
+                                    ('farmer', 'Farmer'),
+                                    ('harvester', 'Harvester'),
+                                  ])
+                                    OrchardFilterChip(
+                                      label: entry.$2,
+                                      selected: _selectedAvatar == entry.$1,
+                                      onTap: () => setState(() => _selectedAvatar = entry.$1),
+                                    ),
                                 ],
                               ),
                             ],
@@ -171,13 +261,19 @@ class _LandOwnersViewState extends State<LandOwnersView> {
                             ),
                             itemBuilder: (context, index) => _CaretakerCard(
                               caretaker: caretakers[index],
+                              onDelete: caretakers[index].isSelf
+                                  ? null
+                                  : () => _confirmDelete(controller, caretakers[index]),
                             ),
                           )
                         else
                           Column(
                             children: [
                               for (final ct in caretakers) ...[
-                                _CaretakerCard(caretaker: ct),
+                                _CaretakerCard(
+                                  caretaker: ct,
+                                  onDelete: ct.isSelf ? null : () => _confirmDelete(controller, ct),
+                                ),
                                 const SizedBox(height: 12),
                               ],
                             ],
@@ -238,9 +334,13 @@ class _OwnersHeader extends StatelessWidget {
           ),
           FilledButton.icon(
             onPressed: () => context.go('/create'),
+            style: FilledButton.styleFrom(
+              padding: EdgeInsets.symmetric(horizontal: isDesktop ? 16 : 10, vertical: 10),
+            ),
             icon: const Icon(Icons.add_location_alt, size: 16),
-            label: Text(isDesktop ? 'Claim New Land' : 'Claim Land'),
+            label: Text(isDesktop ? 'Claim New Land' : 'Claim'),
           ),
+          if (!isDesktop) const MobileAccountMenuButton(),
         ],
       ),
     );
@@ -270,7 +370,10 @@ class _MobileOwnersSummary extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('Active Caretakers', style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant)),
-                  Text('${summary.activeCaretakers} People', style: tt.headlineMedium),
+                  Text(
+                    '${summary.activeCaretakers} ${summary.activeCaretakers == 1 ? 'Person' : 'People'}',
+                    style: tt.headlineMedium,
+                  ),
                 ],
               ),
               Container(
@@ -318,9 +421,10 @@ class _MobileOwnersSummary extends StatelessWidget {
 }
 
 class _CaretakerCard extends StatelessWidget {
-  const _CaretakerCard({required this.caretaker});
+  const _CaretakerCard({required this.caretaker, this.onDelete});
 
   final Caretaker caretaker;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -348,7 +452,7 @@ class _CaretakerCard extends StatelessWidget {
                     Text(caretaker.name, style: tt.titleMedium),
                     Text(
                       caretaker.isSelf
-                          ? '${caretaker.landsCount} Lands · ${caretaker.roleTitle}'
+                          ? '${caretaker.landsCount} ${caretaker.landsCount == 1 ? 'Land' : 'Lands'} · ${caretaker.roleTitle}'
                           : '${caretaker.primaryLandName ?? 'Unassigned'} · ${caretaker.roleTitle}',
                       style: tt.bodySmall,
                     ),
@@ -361,6 +465,12 @@ class _CaretakerCard extends StatelessWidget {
                 fit: BoxFit.contain,
                 errorBuilder: (_, _, _) => const SizedBox.shrink(),
               ),
+              if (onDelete != null)
+                IconButton(
+                  tooltip: 'Remove caretaker',
+                  onPressed: onDelete,
+                  icon: Icon(Icons.delete_outline, size: 18, color: cs.onSurfaceVariant),
+                ),
             ],
           ),
           const SizedBox(height: 10),

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { requireAuth } from '../middleware/require_auth';
 import type { AppEnv } from '../types';
+import { avatarKeyFromUpgrade } from '../utils/gamification';
 
 export const upgradeRoutes = new Hono<AppEnv>();
 upgradeRoutes.use('*', requireAuth);
@@ -109,21 +110,35 @@ upgradeRoutes.post('/:id/equip', async (c) => {
   const upgradeId = c.req.param('id');
 
   const upgrade = await c.env.DB.prepare(
-    `SELECT id, category, unlocked FROM upgrades WHERE id = ? AND user_id = ?`
+    `SELECT id, category, image_key, unlocked FROM upgrades WHERE id = ? AND user_id = ?`
   )
     .bind(upgradeId, userId)
-    .first<{ id: string; category: string; unlocked: number }>();
+    .first<{ id: string; category: string; image_key: string; unlocked: number }>();
 
   if (!upgrade) return c.json({ error: 'Upgrade not found' }, 404);
   if (upgrade.unlocked !== 1) return c.json({ error: 'Unlock this upgrade before equipping it' }, 400);
 
-  await c.env.DB.batch([
+  const statements: D1PreparedStatement[] = [
     c.env.DB.prepare(`UPDATE upgrades SET equipped = 0 WHERE user_id = ? AND category = ?`).bind(
       userId,
       upgrade.category
     ),
     c.env.DB.prepare(`UPDATE upgrades SET equipped = 1 WHERE id = ? AND user_id = ?`).bind(upgradeId, userId),
-  ]);
+  ];
+
+  if (upgrade.category === 'caretaker') {
+    const avatarKey = avatarKeyFromUpgrade(upgrade.image_key);
+    if (avatarKey) {
+      statements.push(
+        c.env.DB.prepare(`UPDATE caretakers SET avatar_key = ? WHERE user_id = ? AND is_self = 1`).bind(
+          avatarKey,
+          userId
+        )
+      );
+    }
+  }
+
+  await c.env.DB.batch(statements);
 
   return c.json({ equipped: true, upgradeId });
 });

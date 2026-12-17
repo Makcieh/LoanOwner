@@ -12,6 +12,59 @@ const double kDesktopBreakpoint = 900.0;
 bool isDesktopShell(BuildContext context) =>
     MediaQuery.sizeOf(context).width >= kDesktopBreakpoint;
 
+/// Compact mobile overflow menu exposing Light/Dark theme switching and Sign Out
+/// (which otherwise only live inside the desktop navigation rail).
+class MobileAccountMenuButton extends StatelessWidget {
+  const MobileAccountMenuButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = LoanOwnerScope.of(context);
+    final isLight = controller.themeMode == ThemeMode.light;
+    return PopupMenuButton<String>(
+      tooltip: 'Account & theme',
+      icon: const Icon(Icons.more_vert),
+      onSelected: (value) {
+        if (value == 'theme') {
+          controller.toggleThemeMode();
+        } else if (value == 'sign_out') {
+          controller.signOut();
+          context.go('/sign-in');
+        }
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem<String>(
+          value: 'theme',
+          child: Row(
+            children: [
+              Icon(
+                isLight ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
+                size: 18,
+              ),
+              const SizedBox(width: 10),
+              Text(isLight ? 'Dark Orchard' : 'Light Orchard'),
+            ],
+          ),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem<String>(
+          value: 'sign_out',
+          child: Row(
+            children: [
+              Icon(Icons.logout, size: 18, color: Theme.of(context).colorScheme.error),
+              const SizedBox(width: 10),
+              Text(
+                'Sign Out',
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class AppShell extends StatelessWidget {
   const AppShell({
     super.key,

@@ -44,14 +44,6 @@ class _SignInViewState extends State<SignInView> {
     }
   }
 
-  void _showProviderNotice(String provider) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$provider sign-in will be enabled in an upcoming release. Use email & password for v0.1.'),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -142,6 +134,7 @@ class _SignInViewState extends State<SignInView> {
           TextField(
             controller: _emailController,
             keyboardType: TextInputType.emailAddress,
+            textInputAction: TextInputAction.next,
             decoration: const InputDecoration(
               hintText: 'you@example.com',
               prefixIcon: Icon(Icons.mail_outline, size: 20),
@@ -176,6 +169,8 @@ class _SignInViewState extends State<SignInView> {
           TextField(
             controller: _passwordController,
             obscureText: _obscurePassword,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => controller.isLoading ? null : _submit(),
             decoration: InputDecoration(
               hintText: 'Enter your password',
               prefixIcon: const Icon(Icons.lock_outline, size: 20),
@@ -194,40 +189,14 @@ class _SignInViewState extends State<SignInView> {
             icon: const Icon(Icons.login, size: 18),
             label: Text(controller.isLoading ? 'Signing in...' : 'Sign In to Your World'),
           ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              const Expanded(child: Divider()),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Text(
-                  'Or continue with',
-                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                ),
-              ),
-              const Expanded(child: Divider()),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: controller.isLoading ? null : () => _showProviderNotice('Google'),
-                  icon: const Icon(Icons.mail_outline, size: 18),
-                  label: const Text('Google'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: controller.isLoading ? null : () => _showProviderNotice('Passkey'),
-                  icon: const Icon(Icons.key_outlined, size: 18),
-                  label: const Text('Passkey'),
-                ),
-              ),
-            ],
-          ),
+          if (!controller.isApiConfigured) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Offline mode: data is saved locally on this device.',
+              textAlign: TextAlign.center,
+              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            ),
+          ],
           const SizedBox(height: 20),
           Wrap(
             alignment: WrapAlignment.center,
@@ -237,7 +206,10 @@ class _SignInViewState extends State<SignInView> {
             children: [
               Text('New to LoanOwner?', style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
               TextButton(
-                onPressed: () => context.go('/sign-up'),
+                onPressed: () {
+                  controller.clearError();
+                  context.go('/sign-up');
+                },
                 style: TextButton.styleFrom(
                   padding: EdgeInsets.zero,
                   minimumSize: Size.zero,

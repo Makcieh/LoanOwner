@@ -149,7 +149,9 @@ class _NotificationsViewState extends State<NotificationsView> {
               notification: n,
               icon: _iconFor(n.iconKey),
               onTapAction: () async {
-                await controller.markNotificationRead(n.id);
+                try {
+                  await controller.markNotificationRead(n.id);
+                } catch (_) {}
                 if (!context.mounted) return;
                 if (n.actionRoute.isNotEmpty) {
                   context.go(n.actionRoute);
@@ -384,9 +386,9 @@ class _SystemAlertsCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(isDesktop ? 'System Alerts' : 'System Notifications', style: tt.titleMedium),
+                    Text(isDesktop ? 'In-App Reminder Flag' : 'Reminder Preference', style: tt.titleMedium),
                     Text(
-                      isDesktop ? 'Browser & OS push alerts' : 'Get OS alerts even when closed',
+                      'Saves alert preference (OS/browser push coming soon)',
                       style: tt.bodySmall,
                     ),
                   ],
@@ -409,23 +411,31 @@ class _SystemAlertsCard extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           FilledButton.icon(
-            onPressed: () {
-              controller.updatePreferences(
-                prefs.copyWith(systemNotificationsEnabled: !enabled),
-              );
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    !enabled
-                        ? 'System notifications enabled for due dates & milestones!'
-                        : 'System notifications paused.',
+            onPressed: () async {
+              try {
+                await controller.updatePreferences(
+                  prefs.copyWith(systemNotificationsEnabled: !enabled),
+                );
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      !enabled
+                          ? 'Reminder preference enabled. In-app due alerts appear automatically within 3 days of due dates.'
+                          : 'Reminder preference paused.',
+                    ),
                   ),
-                ),
-              );
+                );
+              } catch (_) {
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Unable to update reminder preference.')),
+                );
+              }
             },
             icon: const Icon(Icons.notifications, size: 18),
             label: Text(
-              enabled ? 'Disable System Notifications' : 'Enable System Notifications',
+              enabled ? 'Pause Reminder Preference' : 'Enable Reminder Preference',
             ),
           ),
         ],

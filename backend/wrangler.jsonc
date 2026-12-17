@@ -17,13 +17,13 @@
   },
   "vars": {
     "APP_NAME": "LoanOwner API",
-    "CORS_ORIGIN": "*"
+    "CORS_ORIGIN": "https://loanowner.maxxfrio123.workers.dev"
   },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "loanowner-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "cb7dda58-1d2e-4d1c-a94c-039b71c415fa",
       "migrations_dir": "migrations"
     }
   ]

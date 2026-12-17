@@ -194,12 +194,15 @@ class _InsightsHeader extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
-              color: cs.secondaryContainer,
+              color: paceDeltaPercent < 0 ? cs.errorContainer : cs.secondaryContainer,
               borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
             ),
             child: Text(
               isDesktop ? '$sign$paceDeltaPercent% vs last month' : '$sign$paceDeltaPercent% pace',
-              style: LoanOwnerTheme.monoSm(context, color: cs.onSecondaryContainer),
+              style: LoanOwnerTheme.monoSm(
+                context,
+                color: paceDeltaPercent < 0 ? cs.onErrorContainer : cs.onSecondaryContainer,
+              ),
             ),
           ),
         ],
@@ -225,23 +228,26 @@ class _SixMonthTrendCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              Text(
-                isDesktop ? '6-Month Payoff & Savings Trend' : '6-Month Payoff Trend',
-                style: tt.titleLarge,
-              ),
-              Text(
-                trend.isEmpty
-                    ? 'Last 6 months'
-                    : '${trend.first.label}–${trend.last.label}',
-                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-              ),
-            ],
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text(
+                  isDesktop ? '6-Month Payoff & Savings Trend' : '6-Month Payoff Trend',
+                  style: tt.titleLarge,
+                ),
+                Text(
+                  trend.isEmpty
+                      ? 'Last 6 months'
+                      : '${trend.first.label}–${trend.last.label}',
+                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
           Row(
@@ -265,7 +271,7 @@ class _SixMonthTrendCard extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
                           Text(
-                            '₱${(point.total / 1000).toStringAsFixed(0)}k',
+                            formatCompactPeso(point.total),
                             style: LoanOwnerTheme.monoSm(context, color: cs.onSurfaceVariant),
                           ),
                           const SizedBox(height: 6),
@@ -365,21 +371,24 @@ class _ContributionByLandCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        Text(item.landName, style: tt.titleSmall),
-                        Text(
-                          formatPeso(item.amount),
-                          style: LoanOwnerTheme.monoMd(
-                            context,
-                            color: item.category == 'savings' ? cs.secondary : cs.primary,
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          Text(item.landName, style: tt.titleSmall),
+                          Text(
+                            formatPeso(item.amount),
+                            style: LoanOwnerTheme.monoMd(
+                              context,
+                              color: item.category == 'savings' ? cs.secondary : cs.primary,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 6),
                     OrchardProgressBar(

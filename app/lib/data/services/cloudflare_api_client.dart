@@ -44,9 +44,22 @@ class CloudflareApiClient {
   }
 
   Map<String, dynamic> _decodeResponse(http.Response response) {
-    final decoded = response.body.isEmpty
-        ? <String, dynamic>{}
-        : jsonDecode(response.body) as Map<String, dynamic>;
+    Map<String, dynamic> decoded = <String, dynamic>{};
+    if (response.body.isNotEmpty) {
+      try {
+        final raw = jsonDecode(response.body);
+        if (raw is Map<String, dynamic>) {
+          decoded = raw;
+        }
+      } catch (_) {
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw ApiException(
+            'Server returned an unexpected response (${response.statusCode})',
+            statusCode: response.statusCode,
+          );
+        }
+      }
+    }
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
       return decoded;
@@ -104,8 +117,22 @@ class CloudflareApiClient {
     required String name,
     required String purpose,
     required String category,
+    String planType = 'loan',
     required String structureType,
     required int totalAmount,
+    int? principalAmount,
+    int termMonths = 1,
+    int? monthlyDue,
+    double interestRate = 0,
+    double processingFeeRate = 0,
+    String processingFeeMode = 'none',
+    int? billingDay,
+    bool isZeroInterest = false,
+    int shippingFee = 0,
+    int voucherDiscount = 0,
+    String shopName = '',
+    double lateFeeRate = 0,
+    bool monthlyDueOverride = false,
     required String dueDate,
     required List<LandProduct> products,
     required List<Map<String, dynamic>> owners,
@@ -117,12 +144,63 @@ class CloudflareApiClient {
         'name': name,
         'purpose': purpose,
         'category': category,
+        'planType': planType,
         'structureType': structureType,
         'totalAmount': totalAmount,
+        'principalAmount': principalAmount ?? totalAmount,
+        'termMonths': termMonths,
+        'monthlyDue': ?monthlyDue,
+        'interestRate': interestRate,
+        'processingFeeRate': processingFeeRate,
+        'processingFeeMode': processingFeeMode,
+        'billingDay': ?billingDay,
+        'isZeroInterest': isZeroInterest,
+        'shippingFee': shippingFee,
+        'voucherDiscount': voucherDiscount,
+        'shopName': shopName,
+        'lateFeeRate': lateFeeRate,
+        'monthlyDueOverride': monthlyDueOverride,
         'dueDate': dueDate,
-        'products': products.map((p) => p.toJson()).toList(),
+        'products': products.map((p) => p.toApiJson()).toList(),
         'owners': owners,
       }),
+    );
+    final data = _decodeResponse(res);
+    return LandPlot.fromJson(data['land'] as Map<String, dynamic>);
+  }
+
+  Future<LandPlot> updateLand(
+    String landId,
+    Map<String, dynamic> patch,
+  ) async {
+    final res = await _client.patch(
+      _uri('/api/lands/$landId'),
+      headers: _headers(withJson: true),
+      body: jsonEncode(patch),
+    );
+    final data = _decodeResponse(res);
+    return LandPlot.fromJson(data['land'] as Map<String, dynamic>);
+  }
+
+  Future<void> deleteLand(String landId) async {
+    final res = await _client.delete(_uri('/api/lands/$landId'), headers: _headers());
+    _decodeResponse(res);
+  }
+
+  Future<LandPlot> addProductToLand(String landId, LandProduct product) async {
+    final res = await _client.post(
+      _uri('/api/lands/$landId/products'),
+      headers: _headers(withJson: true),
+      body: jsonEncode(product.toApiJson()),
+    );
+    final data = _decodeResponse(res);
+    return LandPlot.fromJson(data['land'] as Map<String, dynamic>);
+  }
+
+  Future<LandPlot> deleteProductFromLand(String landId, String productId) async {
+    final res = await _client.delete(
+      _uri('/api/lands/$landId/products/$productId'),
+      headers: _headers(),
     );
     final data = _decodeResponse(res);
     return LandPlot.fromJson(data['land'] as Map<String, dynamic>);
@@ -161,6 +239,11 @@ class CloudflareApiClient {
     return _decodeResponse(res);
   }
 
+  Future<void> deletePayment(String paymentId) async {
+    final res = await _client.delete(_uri('/api/payments/$paymentId'), headers: _headers());
+    _decodeResponse(res);
+  }
+
   Future<(CaretakersSummary, List<Caretaker>)> fetchOwners() async {
     final res = await _client.get(_uri('/api/owners'), headers: _headers());
     final data = _decodeResponse(res);
@@ -176,14 +259,46 @@ class CloudflareApiClient {
   Future<Caretaker> inviteOwner({
     required String name,
     String roleTitle = 'Co-owner',
+    String avatarKey = 'gardener',
+    String colorTone = 'secondary',
   }) async {
     final res = await _client.post(
       _uri('/api/owners'),
       headers: _headers(withJson: true),
-      body: jsonEncode({'name': name, 'roleTitle': roleTitle}),
+      body: jsonEncode({
+        'name': name,
+        'roleTitle': roleTitle,
+        'avatarKey': avatarKey,
+        'colorTone': colorTone,
+      }),
     );
     final data = _decodeResponse(res);
     return Caretaker.fromJson(data['caretaker'] as Map<String, dynamic>);
+  }
+
+  Future<void> updateOwner(
+    String caretakerId, {
+    String? name,
+    String? roleTitle,
+    String? avatarKey,
+    String? colorTone,
+  }) async {
+    final res = await _client.patch(
+      _uri('/api/owners/$caretakerId'),
+      headers: _headers(withJson: true),
+      body: jsonEncode({
+        'name': ?name,
+        'roleTitle': ?roleTitle,
+        'avatarKey': ?avatarKey,
+        'colorTone': ?colorTone,
+      }),
+    );
+    _decodeResponse(res);
+  }
+
+  Future<void> deleteOwner(String caretakerId) async {
+    final res = await _client.delete(_uri('/api/owners/$caretakerId'), headers: _headers());
+    _decodeResponse(res);
   }
 
   Future<void> assignOwnerToLand({
@@ -198,6 +313,17 @@ class CloudflareApiClient {
         'caretakerId': caretakerId,
         'shareAmount': shareAmount,
       }),
+    );
+    _decodeResponse(res);
+  }
+
+  Future<void> removeOwnerFromLand({
+    required String landId,
+    required String caretakerId,
+  }) async {
+    final res = await _client.delete(
+      _uri('/api/lands/$landId/owners/$caretakerId'),
+      headers: _headers(),
     );
     _decodeResponse(res);
   }
@@ -241,11 +367,14 @@ class CloudflareApiClient {
   }
 
   Future<(List<CalendarEvent>, List<UpcomingDueItem>, int)> fetchCalendar({
-    int year = 2026,
-    int month = 12,
+    int? year,
+    int? month,
   }) async {
+    final now = DateTime.now();
+    final y = year ?? now.year;
+    final m = month ?? now.month;
     final res = await _client.get(
-      _uri('/api/calendar', {'year': '$year', 'month': '$month'}),
+      _uri('/api/calendar', {'year': '$y', 'month': '$m'}),
       headers: _headers(),
     );
     final data = _decodeResponse(res);

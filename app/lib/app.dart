@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'data/repositories/loanowner_controller.dart';
@@ -27,7 +28,10 @@ class _LoanOwnerAppState extends State<LoanOwnerApp> {
   void initState() {
     super.initState();
     _ownsController = widget.controller == null;
-    _controller = widget.controller ?? LoanOwnerController();
+    _controller = widget.controller ?? LoanOwnerController(persist: true);
+    if (_ownsController) {
+      unawaited(_controller.initialize());
+    }
     _router = buildLoanOwnerRouter(_controller, initialLocation: widget.initialLocation);
   }
 
@@ -41,7 +45,10 @@ class _LoanOwnerAppState extends State<LoanOwnerApp> {
         _controller.dispose();
       }
       _ownsController = widget.controller == null;
-      _controller = widget.controller ?? LoanOwnerController();
+      _controller = widget.controller ?? LoanOwnerController(persist: true);
+      if (_ownsController) {
+        unawaited(_controller.initialize());
+      }
       _router = buildLoanOwnerRouter(_controller, initialLocation: widget.initialLocation);
     }
   }
