@@ -3,30 +3,59 @@ import { z } from 'zod';
 import { requireAuth } from '../middleware/require_auth';
 import type { AppEnv } from '../types';
 import {
+  billMonthFromDueDate,
   buildInstallmentSchedule,
+  buildMonthlyBills,
   computeStageInfo,
   formatShortDate,
   resolveNextUnpaidDueDate,
+  roundPesos,
   SPAYLATER_STATEMENT_OFFSET_DAYS,
   subtractDaysIso,
+  type StoredLandBillRow,
 } from '../utils/gamification';
 
 const structureTypeEnum = z.enum(['farm', 'house', 'hotel', 'orchard', 'spaylater']);
+const pesoPositive = z.number().positive().transform(roundPesos);
+const pesoNonNegative = z.number().nonnegative().transform(roundPesos);
 
 const productInputSchema = z.object({
-  name: z.string().trim().min(1, 'Product name is required').max(100),
-  amount: z.number().int().positive('Product amount must be greater than 0'),
+  name: z.string().trim().min(1, 'Product name is required').max(120),
+  amount: pesoPositive,
   caretakerId: z.string().trim().min(1).nullable().optional(),
   termMonths: z.number().int().min(1).max(120).optional(),
+  paidInstallments: z.number().int().min(0).max(119).optional(),
+  itemType: z.enum(['product', 'cash_advance']).optional(),
   interestRate: z.number().min(0).max(100).optional(),
   processingFeeRate: z.number().min(0).max(100).optional(),
   isZeroInterest: z.boolean().optional(),
-  monthlyDue: z.number().int().nonnegative().optional(),
-  totalAmount: z.number().int().nonnegative().optional(),
+  monthlyDue: pesoNonNegative.optional(),
+  totalAmount: pesoNonNegative.optional(),
   shopName: z.string().trim().max(100).optional(),
-  shippingFee: z.number().int().nonnegative().optional(),
-  voucherDiscount: z.number().int().nonnegative().optional(),
+  shippingFee: pesoNonNegative.optional(),
+  voucherDiscount: pesoNonNegative.optional(),
   dueDate: z.string().trim().max(30).optional(),
+});
+
+const billInputSchema = z.object({
+  billMonth: z.string().trim().regex(/^\d{4}-\d{2}$/).optional(),
+  dueDate: z.string().trim().min(10, 'Due date (YYYY-MM-DD) is required').max(30),
+  cycleLabel: z.string().trim().max(60).default(''),
+  billAmount: pesoPositive,
+  paidAmount: pesoNonNegative.default(0),
+  status: z.enum(['overdue', 'unpaid', 'partial', 'paid']).default('unpaid'),
+  isManualOverride: z.boolean().default(true),
+  note: z.string().trim().max(200).default(''),
+});
+
+const importBillSchema = z.object({
+  landId: z.string().trim().min(1).optional(),
+  landName: z.string().trim().min(1).max(80).optional(),
+  provider: z.enum(['spaylater', 'sloan', 'gloan']).default('spaylater'),
+  billingDay: z.number().int().min(1).max(31).default(15),
+  replaceExisting: z.boolean().default(false),
+  items: z.array(productInputSchema).max(200).default([]),
+  bills: z.array(billInputSchema).max(60).default([]),
 });
 
 const createLandSchema = z.object({
@@ -35,27 +64,28 @@ const createLandSchema = z.object({
   category: z.enum(['my_lands', 'shared', 'savings']).default('my_lands'),
   planType: z.enum(['loan', 'spaylater', 'savings']).optional(),
   structureType: structureTypeEnum.default('farm'),
-  totalAmount: z.number().int().positive('Total amount must be greater than 0'),
-  principalAmount: z.number().int().nonnegative().optional(),
+  totalAmount: pesoPositive,
+  principalAmount: pesoNonNegative.optional(),
   termMonths: z.number().int().min(1).max(120).optional(),
-  monthlyDue: z.number().int().nonnegative().optional(),
+  monthlyDue: pesoNonNegative.optional(),
   interestRate: z.number().min(0).max(100).default(0),
   processingFeeRate: z.number().min(0).max(100).default(0),
   processingFeeMode: z.enum(['none', 'added', 'deducted']).default('none'),
   billingDay: z.number().int().min(1).max(31).optional(),
   isZeroInterest: z.boolean().default(false),
-  shippingFee: z.number().int().nonnegative().default(0),
-  voucherDiscount: z.number().int().nonnegative().default(0),
+  shippingFee: pesoNonNegative.default(0),
+  voucherDiscount: pesoNonNegative.default(0),
   shopName: z.string().trim().max(100).default(''),
   lateFeeRate: z.number().min(0).max(100).default(0),
   monthlyDueOverride: z.boolean().default(false),
   dueDate: z.string().trim().min(4).optional(),
   products: z.array(productInputSchema).default([]),
+  bills: z.array(billInputSchema).default([]),
   owners: z
     .array(
       z.object({
         caretakerId: z.string().trim().min(1),
-        shareAmount: z.number().int().nonnegative(),
+        shareAmount: pesoNonNegative,
         roleLabel: z.string().trim().max(40).optional(),
       })
     )
@@ -66,17 +96,17 @@ const updateLandSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   purpose: z.string().trim().min(1).max(100).optional(),
   planType: z.enum(['loan', 'spaylater', 'savings']).optional(),
-  totalAmount: z.number().int().positive().optional(),
-  principalAmount: z.number().int().nonnegative().optional(),
+  totalAmount: pesoPositive.optional(),
+  principalAmount: pesoNonNegative.optional(),
   termMonths: z.number().int().min(1).max(120).optional(),
-  monthlyDue: z.number().int().nonnegative().optional(),
+  monthlyDue: pesoNonNegative.optional(),
   interestRate: z.number().min(0).max(100).optional(),
   processingFeeRate: z.number().min(0).max(100).optional(),
   processingFeeMode: z.enum(['none', 'added', 'deducted']).optional(),
   billingDay: z.number().int().min(1).max(31).optional(),
   isZeroInterest: z.boolean().optional(),
-  shippingFee: z.number().int().nonnegative().optional(),
-  voucherDiscount: z.number().int().nonnegative().optional(),
+  shippingFee: pesoNonNegative.optional(),
+  voucherDiscount: pesoNonNegative.optional(),
   shopName: z.string().trim().max(100).optional(),
   lateFeeRate: z.number().min(0).max(100).optional(),
   monthlyDueOverride: z.boolean().optional(),
@@ -86,7 +116,7 @@ const updateLandSchema = z.object({
 
 const assignOwnerSchema = z.object({
   caretakerId: z.string().trim().min(1),
-  shareAmount: z.number().int().nonnegative().default(0),
+  shareAmount: pesoNonNegative.default(0),
   roleLabel: z.string().trim().max(40).default('Co-owner'),
 });
 
@@ -140,6 +170,8 @@ interface ProductRow {
   amount: number;
   caretaker_id: string | null;
   term_months: number;
+  paid_installments: number;
+  item_type: string;
   interest_rate: number;
   processing_fee_rate: number;
   is_zero_interest: number;
@@ -183,34 +215,40 @@ function computeNormalizedProduct(
   }
 ) {
   const termMonths = Math.max(1, Math.min(120, input.termMonths ?? defaults.termMonths));
+  const paidInstallments = Math.max(0, Math.min(termMonths - 1, input.paidInstallments ?? 0));
+  const remainingTerms = Math.max(1, termMonths - paidInstallments);
+  const itemType =
+    input.itemType ??
+    (/cash advance|converted to sloan|sloan|gloan/i.test(input.name) ? 'cash_advance' : 'product');
   const isZeroInterest = input.isZeroInterest ?? defaults.isZeroInterest;
   const interestRate = isZeroInterest ? 0 : Math.max(0, input.interestRate ?? defaults.interestRate);
   const processingFeeRate = Math.max(0, input.processingFeeRate ?? defaults.processingFeeRate);
-  const shippingFee = Math.max(0, input.shippingFee ?? 0);
-  const voucherDiscount = Math.max(0, input.voucherDiscount ?? 0);
-  const financed =
+  const shippingFee = roundPesos(Math.max(0, input.shippingFee ?? 0));
+  const voucherDiscount = roundPesos(Math.max(0, input.voucherDiscount ?? 0));
+  const financed = roundPesos(
     defaults.planType === 'spaylater'
       ? Math.max(0, input.amount + shippingFee - voucherDiscount)
-      : input.amount;
+      : input.amount
+  );
 
-  let totalAmount = input.totalAmount ?? 0;
-  let monthlyDue = input.monthlyDue ?? 0;
+  let totalAmount = roundPesos(input.totalAmount ?? 0);
+  let monthlyDue = roundPesos(input.monthlyDue ?? 0);
 
   if (totalAmount <= 0) {
     if (monthlyDue > 0 && defaults.planType !== 'savings') {
-      totalAmount = monthlyDue * termMonths;
+      totalAmount = roundPesos(monthlyDue * remainingTerms);
     } else if (defaults.planType === 'savings') {
       totalAmount = financed;
     } else {
-      const interest = Math.round(financed * (interestRate / 100) * termMonths);
-      const addedFee = defaults.feeMode === 'added' ? Math.round(financed * (processingFeeRate / 100)) : 0;
-      totalAmount = financed + interest + addedFee;
+      const interest = roundPesos(financed * (interestRate / 100) * remainingTerms);
+      const addedFee = defaults.feeMode === 'added' ? roundPesos(financed * (processingFeeRate / 100)) : 0;
+      totalAmount = roundPesos(financed + interest + addedFee);
     }
   }
-  totalAmount = Math.max(1, totalAmount);
+  totalAmount = roundPesos(Math.max(0.01, totalAmount));
 
   if (monthlyDue <= 0) {
-    monthlyDue = Math.max(1, Math.ceil(totalAmount / termMonths));
+    monthlyDue = roundPesos(Math.max(0.01, totalAmount / remainingTerms));
   }
 
   const caretakerId = input.caretakerId ?? defaults.selfCaretakerId;
@@ -219,9 +257,11 @@ function computeNormalizedProduct(
   return {
     id: crypto.randomUUID(),
     name: input.name.trim(),
-    amount: input.amount,
+    amount: roundPesos(input.amount),
     caretakerId,
     termMonths,
+    paidInstallments,
+    itemType,
     interestRate,
     processingFeeRate,
     isZeroInterest: isZeroInterest ? 1 : 0,
@@ -243,10 +283,11 @@ function buildInsertProductStmt(
   return db
     .prepare(
       `INSERT INTO land_products (
-         id, land_id, name, amount, caretaker_id, term_months, interest_rate, processing_fee_rate,
-         is_zero_interest, monthly_due, total_amount, shop_name, shipping_fee, voucher_discount, due_date, created_at
+         id, land_id, name, amount, caretaker_id, term_months, paid_installments, item_type,
+         interest_rate, processing_fee_rate, is_zero_interest, monthly_due, total_amount,
+         shop_name, shipping_fee, voucher_discount, due_date, created_at
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
       p.id,
@@ -255,6 +296,8 @@ function buildInsertProductStmt(
       p.amount,
       p.caretakerId,
       p.termMonths,
+      p.paidInstallments,
+      p.itemType,
       p.interestRate,
       p.processingFeeRate,
       p.isZeroInterest,
@@ -265,6 +308,57 @@ function buildInsertProductStmt(
       p.voucherDiscount,
       p.dueDate,
       p.createdAt
+    );
+}
+
+function buildUpsertBillStmt(
+  db: D1Database,
+  landId: string,
+  planType: string,
+  input: z.infer<typeof billInputSchema>,
+  now: string
+): D1PreparedStatement {
+  const dueDate = input.dueDate.slice(0, 10);
+  const billMonth = input.billMonth ?? billMonthFromDueDate(dueDate, planType === 'spaylater');
+  const paidAmount = roundPesos(Math.min(input.billAmount, input.paidAmount));
+  const status =
+    input.status === 'paid' || roundPesos(input.billAmount - paidAmount) <= 0.009
+      ? 'paid'
+      : input.status;
+
+  return db
+    .prepare(
+      `INSERT INTO land_bills (
+         id, land_id, bill_month, cycle_label, due_date, bill_amount, paid_amount,
+         status, is_manual_override, note, created_at, updated_at
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(land_id, bill_month) DO UPDATE SET
+         cycle_label = CASE WHEN excluded.cycle_label != '' THEN excluded.cycle_label ELSE land_bills.cycle_label END,
+         due_date = excluded.due_date,
+         bill_amount = excluded.bill_amount,
+         paid_amount = MAX(land_bills.paid_amount, excluded.paid_amount),
+         status = CASE
+           WHEN MAX(land_bills.paid_amount, excluded.paid_amount) >= excluded.bill_amount - 0.009 THEN 'paid'
+           ELSE excluded.status
+         END,
+         is_manual_override = excluded.is_manual_override,
+         note = CASE WHEN excluded.note != '' THEN excluded.note ELSE land_bills.note END,
+         updated_at = excluded.updated_at`
+    )
+    .bind(
+      crypto.randomUUID(),
+      landId,
+      billMonth,
+      input.cycleLabel,
+      dueDate,
+      roundPesos(input.billAmount),
+      paidAmount,
+      status,
+      input.isManualOverride ? 1 : 0,
+      input.note,
+      now,
+      now
     );
 }
 
@@ -289,15 +383,24 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
     .first<LandRow>();
   if (!land) return;
 
-  const [productsRes, existingOwnersRes, caretakersInfo] = await Promise.all([
+  const [productsRes, billsRes, existingOwnersRes, caretakersInfo] = await Promise.all([
     db
       .prepare(
-        `SELECT id, name, amount, caretaker_id, term_months, interest_rate, processing_fee_rate,
-                is_zero_interest, monthly_due, total_amount, shop_name, shipping_fee, voucher_discount, due_date
+        `SELECT id, name, amount, caretaker_id, term_months, paid_installments, item_type,
+                interest_rate, processing_fee_rate, is_zero_interest, monthly_due, total_amount,
+                shop_name, shipping_fee, voucher_discount, due_date
          FROM land_products WHERE land_id = ? ORDER BY created_at ASC, rowid ASC`
       )
       .bind(landId)
       .all<Omit<ProductRow, 'land_id' | 'created_at' | 'caretaker_name' | 'caretaker_initials' | 'caretaker_avatar_key' | 'caretaker_color_tone' | 'caretaker_is_self'>>(),
+    db
+      .prepare(
+        `SELECT id, land_id, bill_month, cycle_label, due_date, bill_amount, paid_amount,
+                status, is_manual_override, note
+         FROM land_bills WHERE land_id = ? ORDER BY due_date ASC`
+      )
+      .bind(landId)
+      .all<StoredLandBillRow>(),
     db
       .prepare(`SELECT id, caretaker_id, share_amount, paid_amount FROM land_owners WHERE land_id = ?`)
       .bind(landId)
@@ -306,7 +409,8 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
   ]);
 
   const products = productsRes.results;
-  if (products.length === 0) return;
+  const storedBills = billsRes.results;
+  if (products.length === 0 && storedBills.length === 0) return;
 
   const isSpayLater = land.plan_type === 'spaylater';
   let principalSum = 0;
@@ -320,17 +424,19 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
   const shareByCaretaker = new Map<string, number>();
 
   for (const p of products) {
-    const financed = isSpayLater ? Math.max(0, p.amount + p.shipping_fee - p.voucher_discount) : p.amount;
-    const itemTotal = p.total_amount > 0 ? p.total_amount : Math.max(1, financed);
+    const financed = roundPesos(isSpayLater ? Math.max(0, p.amount + p.shipping_fee - p.voucher_discount) : p.amount);
     const itemTerm = Math.max(1, p.term_months || 1);
-    const itemMonthly = p.monthly_due > 0 ? p.monthly_due : Math.max(1, Math.ceil(itemTotal / itemTerm));
+    const paidInst = Math.max(0, Math.min(itemTerm - 1, p.paid_installments || 0));
+    const remTerms = Math.max(1, itemTerm - paidInst);
+    const itemTotal = roundPesos(p.total_amount > 0 ? p.total_amount : Math.max(0.01, financed));
+    const itemMonthly = roundPesos(p.monthly_due > 0 ? p.monthly_due : Math.max(0.01, itemTotal / remTerms));
 
-    principalSum += financed;
-    totalSum += itemTotal;
-    monthlySum += itemMonthly;
-    if (itemTerm > maxTerm) maxTerm = itemTerm;
-    shippingSum += p.shipping_fee || 0;
-    voucherSum += p.voucher_discount || 0;
+    principalSum = roundPesos(principalSum + financed);
+    totalSum = roundPesos(totalSum + itemTotal);
+    monthlySum = roundPesos(monthlySum + itemMonthly);
+    if (remTerms > maxTerm) maxTerm = remTerms;
+    shippingSum = roundPesos(shippingSum + (p.shipping_fee || 0));
+    voucherSum = roundPesos(voucherSum + (p.voucher_discount || 0));
     if (p.is_zero_interest !== 1 && (p.interest_rate || 0) > 0) {
       allZeroInterest = false;
     }
@@ -343,24 +449,79 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
         ? p.caretaker_id
         : caretakersInfo.self?.id;
     if (ownerId) {
-      shareByCaretaker.set(ownerId, (shareByCaretaker.get(ownerId) ?? 0) + itemTotal);
+      shareByCaretaker.set(ownerId, roundPesos((shareByCaretaker.get(ownerId) ?? 0) + itemTotal));
     }
   }
 
-  const nextTotal = Math.max(1, totalSum);
-  const nextPrincipal = Math.max(1, principalSum > 0 ? principalSum : nextTotal);
-  const nextPaid = Math.min(land.paid_amount, nextTotal);
-  const nextMonthly = Math.min(nextTotal, Math.max(1, monthlySum));
+  for (const sb of storedBills) {
+    if (sb.due_date && sb.due_date.length >= 10 && (!earliestDue || sb.due_date.slice(0, 10) < earliestDue)) {
+      earliestDue = sb.due_date.slice(0, 10);
+    }
+  }
+
   const billingDay = land.billing_day >= 1 && land.billing_day <= 31 ? land.billing_day : parseBillingDay(earliestDue);
+  const projectedBills = buildMonthlyBills({
+    planType: land.plan_type || 'loan',
+    billingDay,
+    defaultDueDate: earliestDue,
+    products: products.map((p) => {
+      const itemTerm = Math.max(1, p.term_months || 1);
+      const paidInst = Math.max(0, Math.min(itemTerm - 1, p.paid_installments || 0));
+      const remTerms = Math.max(1, itemTerm - paidInst);
+      const itemTotal = roundPesos(p.total_amount > 0 ? p.total_amount : p.amount);
+      const itemMonthly = roundPesos(p.monthly_due > 0 ? p.monthly_due : itemTotal / remTerms);
+      return {
+        id: p.id,
+        name: p.name,
+        termMonths: itemTerm,
+        paidInstallments: paidInst,
+        monthlyDue: itemMonthly,
+        totalAmount: itemTotal,
+        dueDate: p.due_date || earliestDue,
+        caretakerId: p.caretaker_id,
+        caretakerName: 'You',
+        caretakerInitials: 'YO',
+        caretakerColorTone: 'primary',
+        itemType: p.item_type || 'product',
+      };
+    }),
+    storedBills,
+  });
+
+  const billsTotalSum = roundPesos(projectedBills.reduce((s, b) => s + b.billAmount, 0));
+  const useBillsTotals = storedBills.length > 0 && billsTotalSum > 0;
+  const nextTotal = roundPesos(Math.max(0.01, useBillsTotals ? billsTotalSum : totalSum));
+  const nextPrincipal = roundPesos(Math.max(0.01, principalSum > 0 ? principalSum : nextTotal));
+  const nextPaid = roundPesos(Math.min(land.paid_amount, nextTotal));
+  const nextUnpaidBill = projectedBills.find((b) => b.status !== 'paid');
+  const nextMonthly = roundPesos(
+    nextUnpaidBill && nextUnpaidBill.remainingAmount > 0
+      ? Math.min(nextTotal, nextUnpaidBill.remainingAmount)
+      : Math.min(nextTotal, Math.max(0.01, monthlySum || nextTotal))
+  );
+  const effectiveTerm = Math.max(maxTerm, projectedBills.length || 1);
   const nextDue = resolveNextUnpaidDueDate({
     planType: land.plan_type || 'loan',
     totalAmount: nextTotal,
     paidAmount: nextPaid,
     monthlyDue: nextMonthly,
-    termMonths: maxTerm,
+    termMonths: effectiveTerm,
     firstDueDate: earliestDue,
     billingDay,
+    bills: projectedBills.length > 0 ? projectedBills : undefined,
   });
+
+  // Attribute any un-itemized carry-over / overdue bill delta to self caretaker so shares match totalAmount
+  if (useBillsTotals && caretakersInfo.self) {
+    const assignedSoFar = roundPesos([...shareByCaretaker.values()].reduce((s, v) => s + v, 0));
+    const delta = roundPesos(nextTotal - assignedSoFar);
+    if (delta > 0.009) {
+      shareByCaretaker.set(
+        caretakersInfo.self.id,
+        roundPesos((shareByCaretaker.get(caretakersInfo.self.id) ?? 0) + delta)
+      );
+    }
+  }
 
   const statements: D1PreparedStatement[] = [];
   const existingByCt = new Map(existingOwnersRes.results.map((o) => [o.caretaker_id, o]));
@@ -451,7 +612,7 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
         nextPrincipal,
         nextTotal,
         nextPaid,
-        maxTerm,
+        effectiveTerm,
         nextMonthly,
         allZeroInterest ? 1 : 0,
         shippingSum,
@@ -468,7 +629,7 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
 }
 
 export async function loadEnrichedLands(db: D1Database, userId: string) {
-  const [landsRes, ownersRes, productsRes] = await Promise.all([
+  const [landsRes, ownersRes, productsRes, billsRes] = await Promise.all([
     db
       .prepare(
         `SELECT id, user_id, name, purpose, category, plan_type, structure_type, total_amount, principal_amount,
@@ -491,9 +652,9 @@ export async function loadEnrichedLands(db: D1Database, userId: string) {
       .all<LandOwnerJoinedRow>(),
     db
       .prepare(
-        `SELECT lp.id, lp.land_id, lp.name, lp.amount, lp.caretaker_id, lp.term_months, lp.interest_rate,
-                lp.processing_fee_rate, lp.is_zero_interest, lp.monthly_due, lp.total_amount, lp.shop_name,
-                lp.shipping_fee, lp.voucher_discount, lp.due_date, lp.created_at,
+        `SELECT lp.id, lp.land_id, lp.name, lp.amount, lp.caretaker_id, lp.term_months, lp.paid_installments,
+                lp.item_type, lp.interest_rate, lp.processing_fee_rate, lp.is_zero_interest, lp.monthly_due,
+                lp.total_amount, lp.shop_name, lp.shipping_fee, lp.voucher_discount, lp.due_date, lp.created_at,
                 c.name AS caretaker_name, c.initials AS caretaker_initials, c.avatar_key AS caretaker_avatar_key,
                 c.color_tone AS caretaker_color_tone, c.is_self AS caretaker_is_self
          FROM land_products lp
@@ -504,6 +665,17 @@ export async function loadEnrichedLands(db: D1Database, userId: string) {
       )
       .bind(userId)
       .all<ProductRow>(),
+    db
+      .prepare(
+        `SELECT lb.id, lb.land_id, lb.bill_month, lb.cycle_label, lb.due_date, lb.bill_amount,
+                lb.paid_amount, lb.status, lb.is_manual_override, lb.note
+         FROM land_bills lb
+         JOIN lands l ON l.id = lb.land_id
+         WHERE l.user_id = ?
+         ORDER BY lb.due_date ASC`
+      )
+      .bind(userId)
+      .all<StoredLandBillRow>(),
   ]);
 
   const ownersByLand = new Map<string, LandOwnerJoinedRow[]>();
@@ -520,23 +692,31 @@ export async function loadEnrichedLands(db: D1Database, userId: string) {
     productsByLand.set(p.land_id, list);
   }
 
+  const billsByLand = new Map<string, StoredLandBillRow[]>();
+  for (const b of billsRes.results) {
+    const list = billsByLand.get(b.land_id) ?? [];
+    list.push(b);
+    billsByLand.set(b.land_id, list);
+  }
+
   return landsRes.results.map((land) => {
-    const stageInfo = computeStageInfo(land.paid_amount, land.total_amount);
-    const remainingAmount = Math.max(0, land.total_amount - land.paid_amount);
+    const totalAmount = roundPesos(land.total_amount);
+    const paidAmount = roundPesos(land.paid_amount);
+    const stageInfo = computeStageInfo(paidAmount, totalAmount);
+    const remainingAmount = roundPesos(Math.max(0, totalAmount - paidAmount));
     const planType = land.plan_type || (land.category === 'savings' ? 'savings' : 'loan');
     const firstDueDate = land.first_due_date || land.due_date;
     const billingDay = land.billing_day >= 1 && land.billing_day <= 31 ? land.billing_day : parseBillingDay(firstDueDate);
     const termMonths = Math.max(1, land.term_months || 1);
     const schedule = buildInstallmentSchedule({
       planType,
-      totalAmount: land.total_amount,
-      paidAmount: land.paid_amount,
-      monthlyDue: land.monthly_due,
+      totalAmount,
+      paidAmount,
+      monthlyDue: roundPesos(land.monthly_due),
       termMonths,
       firstDueDate,
       billingDay,
     });
-    const paidInstallments = schedule.filter((r) => r.isPaid).length;
     const isSavings = planType === 'savings' || land.category === 'savings';
 
     const owners = (ownersByLand.get(land.id) ?? []).map((o) => ({
@@ -548,35 +728,57 @@ export async function loadEnrichedLands(db: D1Database, userId: string) {
       avatarKey: o.avatar_key,
       colorTone: o.color_tone,
       isSelf: o.is_self === 1,
-      shareAmount: o.share_amount,
-      paidAmount: o.paid_amount,
+      shareAmount: roundPesos(o.share_amount),
+      paidAmount: roundPesos(o.paid_amount),
     }));
     const products = (productsByLand.get(land.id) ?? []).map((p) => {
-      const itemTotal = p.total_amount > 0 ? p.total_amount : p.amount;
+      const itemTotal = roundPesos(p.total_amount > 0 ? p.total_amount : p.amount);
       const itemTerm = Math.max(1, p.term_months || 1);
-      const itemMonthly = p.monthly_due > 0 ? p.monthly_due : Math.max(1, Math.ceil(itemTotal / itemTerm));
+      const paidInst = Math.max(0, Math.min(itemTerm - 1, p.paid_installments || 0));
+      const remTerms = Math.max(1, itemTerm - paidInst);
+      const itemMonthly = roundPesos(p.monthly_due > 0 ? p.monthly_due : itemTotal / remTerms);
       return {
         id: p.id,
         name: p.name,
-        amount: p.amount,
+        amount: roundPesos(p.amount),
         caretakerId: p.caretaker_id,
         caretakerName: p.caretaker_is_self === 1 ? 'You' : p.caretaker_name ?? 'You',
         caretakerInitials: p.caretaker_initials ?? 'YO',
         caretakerAvatarKey: p.caretaker_avatar_key ?? 'farmer',
         caretakerColorTone: p.caretaker_color_tone ?? 'primary',
         termMonths: itemTerm,
+        paidInstallments: paidInst,
+        itemType: p.item_type || 'product',
         interestRate: p.interest_rate || 0,
         processingFeeRate: p.processing_fee_rate || 0,
         isZeroInterest: p.is_zero_interest === 1,
         monthlyDue: itemMonthly,
         totalAmount: itemTotal,
         shopName: p.shop_name || '',
-        shippingFee: p.shipping_fee || 0,
-        voucherDiscount: p.voucher_discount || 0,
+        shippingFee: roundPesos(p.shipping_fee || 0),
+        voucherDiscount: roundPesos(p.voucher_discount || 0),
         dueDate: p.due_date || '',
         createdAt: p.created_at || '',
       };
     });
+
+    const storedBills = billsByLand.get(land.id) ?? [];
+    const shouldComputeBills =
+      !isSavings && (planType === 'spaylater' || storedBills.length > 0 || products.length > 0);
+    const bills = shouldComputeBills
+      ? buildMonthlyBills({
+          planType,
+          billingDay,
+          defaultDueDate: firstDueDate,
+          products,
+          storedBills,
+        })
+      : [];
+    const paidInstallments =
+      bills.length > 0 ? bills.filter((b) => b.status === 'paid').length : schedule.filter((r) => r.isPaid).length;
+    const overdueBills = bills.filter((b) => b.status === 'overdue');
+    const overdueBillsCount = overdueBills.length;
+    const overdueAmount = roundPesos(overdueBills.reduce((s, b) => s + b.remainingAmount, 0));
 
     return {
       id: land.id,
@@ -585,20 +787,20 @@ export async function loadEnrichedLands(db: D1Database, userId: string) {
       category: land.category,
       planType,
       structureType: planType === 'spaylater' ? 'spaylater' : land.structure_type,
-      totalAmount: land.total_amount,
-      principalAmount: land.principal_amount > 0 ? land.principal_amount : land.total_amount,
-      paidAmount: land.paid_amount,
+      totalAmount,
+      principalAmount: roundPesos(land.principal_amount > 0 ? land.principal_amount : totalAmount),
+      paidAmount,
       remainingAmount,
       termMonths,
       paidInstallments,
-      monthlyDue: land.monthly_due,
+      monthlyDue: roundPesos(land.monthly_due),
       interestRate: land.interest_rate,
       processingFeeRate: land.processing_fee_rate,
       processingFeeMode: land.processing_fee_mode || 'none',
       billingDay,
       isZeroInterest: land.is_zero_interest === 1,
-      shippingFee: land.shipping_fee,
-      voucherDiscount: land.voucher_discount,
+      shippingFee: roundPesos(land.shipping_fee),
+      voucherDiscount: roundPesos(land.voucher_discount),
       shopName: land.shop_name,
       lateFeeRate: land.late_fee_rate,
       monthlyDueOverride: land.monthly_due_override === 1,
@@ -610,8 +812,11 @@ export async function loadEnrichedLands(db: D1Database, userId: string) {
       stageLabel: stageInfo.label,
       progressPercent: stageInfo.percent,
       level: stageInfo.level,
+      overdueBillsCount,
+      overdueAmount,
       owners,
       products,
+      bills,
     };
   });
 }
@@ -627,12 +832,12 @@ landRoutes.get('/', async (c) => {
   const savingsLands = lands.filter((l) => l.category === 'savings');
 
   const activeLoanLands = loanLands.filter((l) => l.remainingAmount > 0);
-  const activeLoanBalance = activeLoanLands.reduce((acc, l) => acc + l.remainingAmount, 0);
-  const savingsTotal = savingsLands.reduce((acc, l) => acc + l.paidAmount, 0);
-  const savingsGoal = savingsLands.reduce((acc, l) => acc + l.totalAmount, 0);
+  const activeLoanBalance = roundPesos(activeLoanLands.reduce((acc, l) => acc + l.remainingAmount, 0));
+  const savingsTotal = roundPesos(savingsLands.reduce((acc, l) => acc + l.paidAmount, 0));
+  const savingsGoal = roundPesos(savingsLands.reduce((acc, l) => acc + l.totalAmount, 0));
 
-  const totalTargetAll = lands.reduce((acc, l) => acc + l.totalAmount, 0);
-  const totalPaidAll = lands.reduce((acc, l) => acc + l.paidAmount, 0);
+  const totalTargetAll = roundPesos(lands.reduce((acc, l) => acc + l.totalAmount, 0));
+  const totalPaidAll = roundPesos(lands.reduce((acc, l) => acc + l.paidAmount, 0));
   const overallPayoffPercent = totalTargetAll > 0 ? Math.round((totalPaidAll / totalTargetAll) * 100) : 0;
 
   const sortedUpcoming = [...activeLoanLands].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
@@ -653,8 +858,9 @@ landRoutes.get('/', async (c) => {
             landName: nextDue.name,
             dueDate: nextDue.dueDate,
             dueDateLabel: nextDue.dueDateLabel,
-            amountDue:
-              nextDue.monthlyDue > 0 ? Math.min(nextDue.monthlyDue, nextDue.remainingAmount) : nextDue.remainingAmount,
+            amountDue: roundPesos(
+              nextDue.monthlyDue > 0 ? Math.min(nextDue.monthlyDue, nextDue.remainingAmount) : nextDue.remainingAmount
+            ),
           }
         : null,
     },
@@ -971,6 +1177,10 @@ landRoutes.post('/', async (c) => {
     statements.push(buildInsertProductStmt(c.env.DB, landId, product));
   }
 
+  for (const bill of data.bills) {
+    statements.push(buildUpsertBillStmt(c.env.DB, landId, planType, bill, now));
+  }
+
   for (const owner of ownersToInsert) {
     statements.push(
       c.env.DB.prepare(
@@ -982,7 +1192,7 @@ landRoutes.post('/', async (c) => {
 
   await c.env.DB.batch(statements);
 
-  if (hasExplicitProductTotals) {
+  if (hasExplicitProductTotals || data.bills.length > 0) {
     await recalculateLandFromProducts(c.env.DB, userId, landId);
   }
 
@@ -1002,6 +1212,222 @@ landRoutes.post('/', async (c) => {
   const created = lands.find((l) => l.id === landId);
 
   return c.json({ land: created, mergedIntoHub: false }, 201);
+});
+
+landRoutes.post('/import-bill', async (c) => {
+  const userId = c.get('userId');
+  const body = await c.req.json().catch(() => null);
+  const parsed = importBillSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid bill import payload', details: parsed.error.flatten() }, 400);
+  }
+
+  const data = parsed.data;
+  if (data.items.length === 0 && data.bills.length === 0) {
+    return c.json({ error: 'Provide at least one installment item or monthly bill to import.' }, 400);
+  }
+
+  const caretakersInfo = await getUserCaretakersMap(c.env.DB, userId);
+  const selfId = caretakersInfo.self?.id ?? null;
+  for (const item of data.items) {
+    if (item.caretakerId && !caretakersInfo.map.has(item.caretakerId)) {
+      return c.json({ error: 'One or more item caretakers were not found' }, 404);
+    }
+  }
+
+  const now = new Date().toISOString();
+  const isSpayLater = data.provider === 'spaylater';
+  const planType = isSpayLater ? 'spaylater' : 'loan';
+  const structureType = isSpayLater ? 'spaylater' : data.provider === 'gloan' ? 'hotel' : 'farm';
+
+  let targetLand: LandRow | null = null;
+  if (data.landId) {
+    targetLand = await c.env.DB.prepare(`SELECT * FROM lands WHERE id = ? AND user_id = ?`)
+      .bind(data.landId, userId)
+      .first<LandRow>();
+    if (!targetLand) return c.json({ error: 'Target land not found' }, 404);
+  } else if (isSpayLater) {
+    targetLand = await c.env.DB.prepare(
+      `SELECT * FROM lands WHERE user_id = ? AND plan_type = 'spaylater' ORDER BY created_at ASC LIMIT 1`
+    )
+      .bind(userId)
+      .first<LandRow>();
+  }
+
+  const earliestBillDue =
+    [...data.bills].sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0]?.dueDate ??
+    data.items.find((i) => i.dueDate && i.dueDate.length >= 10)?.dueDate ??
+    new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  const defaultDue = earliestBillDue.slice(0, 10);
+  let targetLandId = targetLand?.id ?? '';
+  let createdNewLand = false;
+
+  const statements: D1PreparedStatement[] = [];
+
+  if (!targetLand) {
+    targetLandId = crypto.randomUUID();
+    createdNewLand = true;
+    const defaultName =
+      data.landName ??
+      (data.provider === 'spaylater' ? 'SPayLater Hub' : data.provider === 'gloan' ? 'GLoan' : 'SLoan');
+    const approxTotal = roundPesos(
+      Math.max(
+        1,
+        data.bills.reduce((s, b) => s + b.billAmount, 0) ||
+          data.items.reduce((s, i) => s + (i.totalAmount ?? i.amount), 0)
+      )
+    );
+    const approxMonthly = roundPesos(
+      Math.max(
+        1,
+        data.bills.find((b) => b.status !== 'paid')?.billAmount ??
+          data.items.reduce((s, i) => s + (i.monthlyDue ?? i.amount), 0)
+      )
+    );
+
+    statements.push(
+      c.env.DB.prepare(
+        `INSERT INTO lands (
+           id, user_id, name, purpose, category, plan_type, structure_type, total_amount, principal_amount,
+           paid_amount, term_months, monthly_due, interest_rate, processing_fee_rate, processing_fee_mode,
+           billing_day, is_zero_interest, shipping_fee, voucher_discount, shop_name, late_fee_rate,
+           monthly_due_override, due_date, first_due_date, created_at, updated_at
+         )
+         VALUES (?, ?, ?, ?, 'my_lands', ?, ?, ?, ?, 0, ?, ?, 0, 0, 'none', ?, 0, 0, 0, '', 0, 0, ?, ?, ?, ?)`
+      ).bind(
+        targetLandId,
+        userId,
+        defaultName,
+        isSpayLater ? 'Shopee SPayLater Bills' : `${defaultName} Installments`,
+        planType,
+        structureType,
+        approxTotal,
+        approxTotal,
+        Math.max(1, data.bills.length),
+        approxMonthly,
+        data.billingDay,
+        defaultDue,
+        defaultDue,
+        now,
+        now
+      )
+    );
+
+    if (selfId) {
+      statements.push(
+        c.env.DB.prepare(
+          `INSERT OR IGNORE INTO land_owners (id, land_id, caretaker_id, share_amount, paid_amount, role_label)
+           VALUES (?, ?, ?, ?, 0, 'Primary Caretaker')`
+        ).bind(crypto.randomUUID(), targetLandId, selfId, approxTotal)
+      );
+    }
+  } else {
+    statements.push(
+      c.env.DB.prepare(`UPDATE lands SET billing_day = ?, updated_at = ? WHERE id = ? AND user_id = ?`).bind(
+        data.billingDay,
+        now,
+        targetLandId,
+        userId
+      )
+    );
+    if (data.replaceExisting) {
+      if (data.items.length > 0) {
+        statements.push(c.env.DB.prepare(`DELETE FROM land_products WHERE land_id = ?`).bind(targetLandId));
+      }
+      if (data.bills.length > 0) {
+        statements.push(c.env.DB.prepare(`DELETE FROM land_bills WHERE land_id = ?`).bind(targetLandId));
+      }
+    }
+  }
+
+  for (const item of data.items) {
+    const normalized = computeNormalizedProduct(item, {
+      planType,
+      selfCaretakerId: selfId,
+      termMonths: item.termMonths ?? 1,
+      interestRate: item.interestRate ?? 0,
+      processingFeeRate: item.processingFeeRate ?? 0,
+      isZeroInterest: item.isZeroInterest ?? false,
+      feeMode: 'none',
+      dueDate: item.dueDate || defaultDue,
+      now,
+    });
+    statements.push(buildInsertProductStmt(c.env.DB, targetLandId, normalized));
+  }
+
+  for (const bill of data.bills) {
+    statements.push(buildUpsertBillStmt(c.env.DB, targetLandId, planType, bill, now));
+  }
+
+  if (createdNewLand) {
+    statements.push(
+      c.env.DB.prepare(
+        `UPDATE quests
+         SET current_progress = MIN(target_progress, current_progress + 1),
+             status = CASE WHEN current_progress + 1 >= target_progress THEN 'ready' ELSE 'active' END,
+             due_label = CASE WHEN current_progress + 1 >= target_progress THEN 'Ready to claim' ELSE due_label END,
+             action_label = CASE WHEN current_progress + 1 >= target_progress THEN 'Claim XP' ELSE action_label END
+         WHERE user_id = ? AND progress_unit = 'lands' AND status = 'active'`
+      ).bind(userId)
+    );
+  }
+
+  await c.env.DB.batch(statements);
+  await recalculateLandFromProducts(c.env.DB, userId, targetLandId);
+
+  const lands = await loadEnrichedLands(c.env.DB, userId);
+  return c.json(
+    {
+      land: lands.find((l) => l.id === targetLandId),
+      createdNewLand,
+      importedItemsCount: data.items.length,
+      importedBillsCount: data.bills.length,
+    },
+    createdNewLand ? 201 : 200
+  );
+});
+
+landRoutes.post('/:id/bills', async (c) => {
+  const userId = c.get('userId');
+  const landId = c.req.param('id');
+  const body = await c.req.json().catch(() => null);
+  const parsed = billInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid monthly bill payload', details: parsed.error.flatten() }, 400);
+  }
+
+  const land = await c.env.DB.prepare(`SELECT id, plan_type FROM lands WHERE id = ? AND user_id = ?`)
+    .bind(landId, userId)
+    .first<{ id: string; plan_type: string }>();
+  if (!land) return c.json({ error: 'Land not found' }, 404);
+
+  const now = new Date().toISOString();
+  await buildUpsertBillStmt(c.env.DB, landId, land.plan_type || 'spaylater', parsed.data, now).run();
+  await recalculateLandFromProducts(c.env.DB, userId, landId);
+
+  const lands = await loadEnrichedLands(c.env.DB, userId);
+  return c.json({ land: lands.find((l) => l.id === landId) }, 201);
+});
+
+landRoutes.delete('/:id/bills/:billId', async (c) => {
+  const userId = c.get('userId');
+  const landId = c.req.param('id');
+  const billId = c.req.param('billId');
+
+  const land = await c.env.DB.prepare(`SELECT id FROM lands WHERE id = ? AND user_id = ?`)
+    .bind(landId, userId)
+    .first<{ id: string }>();
+  if (!land) return c.json({ error: 'Land not found' }, 404);
+
+  const res = await c.env.DB.prepare(`DELETE FROM land_bills WHERE id = ? AND land_id = ?`)
+    .bind(billId, landId)
+    .run();
+  if (!res.meta.changes) return c.json({ error: 'Monthly bill not found' }, 404);
+
+  await recalculateLandFromProducts(c.env.DB, userId, landId);
+  const lands = await loadEnrichedLands(c.env.DB, userId);
+  return c.json({ land: lands.find((l) => l.id === landId) });
 });
 
 landRoutes.post('/:id/products', async (c) => {

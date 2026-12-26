@@ -108,7 +108,7 @@ class _CalendarHeader extends StatelessWidget {
   final int year;
   final int month;
   final int dueCount;
-  final int dueTotal;
+  final double dueTotal;
 
   @override
   Widget build(BuildContext context) {

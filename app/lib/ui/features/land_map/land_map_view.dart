@@ -7,6 +7,7 @@ import '../../core/theme/loanowner_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/add_product_dialog.dart';
 import '../../core/widgets/app_shell.dart';
+import '../../core/widgets/bill_screenshot_import_dialog.dart';
 import '../../core/widgets/floating_land_island.dart';
 import '../../core/widgets/quick_payment_dialog.dart';
 import '../../core/widgets/tactile_components.dart';
@@ -95,7 +96,7 @@ class _LandMapViewState extends State<LandMapView> {
                     subtitle: Text(ct.roleTitle, style: tt.bodySmall),
                     trailing: FilledButton.tonal(
                       onPressed: () async {
-                        final share = (land.totalAmount / (land.owners.length + 1)).round();
+                        final share = roundPesos(land.totalAmount / (land.owners.length + 1));
                         try {
                           await controller.assignOwnerToLand(land.id, ct, share);
                           if (ctx.mounted) Navigator.pop(ctx);
@@ -652,6 +653,21 @@ class _SpayLaterHubBannerCard extends StatelessWidget {
       children: [
         PlanTypeBadge(planType: 'spaylater', isZeroInterest: land.isZeroInterest),
         StageBadge(stage: land.stage, label: land.stageLabel),
+        if (land.overdueBillsCount > 0)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: cs.error,
+              borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
+            ),
+            child: Text(
+              '${land.overdueBillsCount} Overdue · ${formatPeso(land.overdueAmount)}',
+              style: tt.labelSmall?.copyWith(
+                color: cs.onError,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
       ],
     );
 
@@ -781,6 +797,16 @@ class _SpayLaterHubBannerCard extends StatelessWidget {
               onPressed: () => showAddProductDialog(context, land),
               icon: const Icon(Icons.add_shopping_cart, size: 17),
               label: const Text('Add Order'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => showBillScreenshotImportDialog(
+                context,
+                targetLand: land,
+                initialProvider: 'spaylater',
+                initialTab: 0,
+              ),
+              icon: const Icon(Icons.document_scanner_outlined, size: 17),
+              label: const Text('Scan Bill'),
             ),
             if (land.isDone)
               Container(
@@ -929,6 +955,22 @@ class _LandPlotCard extends StatelessWidget {
                               compact: true,
                             ),
                           StageBadge(stage: land.stage, label: land.stageLabel, compact: true),
+                          if (land.overdueBillsCount > 0)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: cs.error,
+                                borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
+                              ),
+                              child: Text(
+                                'Overdue',
+                                style: tt.labelSmall?.copyWith(
+                                  color: cs.onError,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 10,
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ),

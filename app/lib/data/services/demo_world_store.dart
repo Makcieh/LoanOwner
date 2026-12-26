@@ -277,14 +277,14 @@ class DemoWorldStore {
 
   PortfolioSummary computePortfolioSummary() {
     final loans = lands.where((l) => !l.isSavings).toList();
-    final activeLoans = loans.where((l) => l.remainingAmount > 0).toList();
+    final activeLoans = loans.where((l) => l.remainingAmount > 0.009).toList();
     final savings = lands.where((l) => l.isSavings).toList();
 
-    final activeLoanBalance = activeLoans.fold<int>(0, (s, l) => s + l.remainingAmount);
-    final savingsTotal = savings.fold<int>(0, (s, l) => s + l.paidAmount);
-    final savingsGoal = savings.fold<int>(0, (s, l) => s + l.totalAmount);
-    final totalTarget = lands.fold<int>(0, (s, l) => s + l.totalAmount);
-    final totalPaid = lands.fold<int>(0, (s, l) => s + l.paidAmount);
+    final activeLoanBalance = roundPesos(activeLoans.fold<double>(0.0, (s, l) => s + l.remainingAmount));
+    final savingsTotal = roundPesos(savings.fold<double>(0.0, (s, l) => s + l.paidAmount));
+    final savingsGoal = roundPesos(savings.fold<double>(0.0, (s, l) => s + l.totalAmount));
+    final totalTarget = roundPesos(lands.fold<double>(0.0, (s, l) => s + l.totalAmount));
+    final totalPaid = roundPesos(lands.fold<double>(0.0, (s, l) => s + l.paidAmount));
 
     activeLoans.sort((a, b) => a.dueDate.compareTo(b.dueDate));
     final nextDue = activeLoans.isEmpty ? null : activeLoans.first;
@@ -317,30 +317,63 @@ class DemoWorldStore {
       activeCaretakers: caretakers.length,
       sharedLandsCount: sharedLands,
       soloLandsCount: math.max(0, lands.length - sharedLands),
-      yourSharePaid: selfCt.fold<int>(0, (s, c) => s + c.totalPaid),
-      yourShareTotal: selfCt.fold<int>(0, (s, c) => s + c.totalShare),
-      coOwnersPaid: others.fold<int>(0, (s, c) => s + c.totalPaid),
-      coOwnersTotal: others.fold<int>(0, (s, c) => s + c.totalShare),
+      yourSharePaid: roundPesos(selfCt.fold<double>(0.0, (s, c) => s + c.totalPaid)),
+      yourShareTotal: roundPesos(selfCt.fold<double>(0.0, (s, c) => s + c.totalShare)),
+      coOwnersPaid: roundPesos(others.fold<double>(0.0, (s, c) => s + c.totalPaid)),
+      coOwnersTotal: roundPesos(others.fold<double>(0.0, (s, c) => s + c.totalShare)),
     );
   }
 
-  (List<CalendarEvent>, List<UpcomingDueItem>, int) computeCalendar({int? year, int? month}) {
+  (List<CalendarEvent>, List<UpcomingDueItem>, double) computeCalendar({int? year, int? month}) {
     final now = DateTime.now();
     final safeYear = year ?? now.year;
     final safeMonth = month ?? now.month;
     final prefix = '$safeYear-${safeMonth.toString().padLeft(2, '0')}';
-    final activeLoans = lands.where((l) => !l.isSavings && l.remainingAmount > 0).toList()
+    final activeLoans = lands.where((l) => !l.isSavings && l.remainingAmount > 0.009).toList()
       ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
 
     final events = <CalendarEvent>[];
-    var dueInMonth = 0;
+    var dueInMonth = 0.0;
 
     for (final l in activeLoans) {
+      if (l.bills.isNotEmpty) {
+        for (final bill in l.bills) {
+          if (!bill.isPaid && bill.dueDate.startsWith(prefix) && bill.remainingAmount > 0) {
+            final day = InstallmentCalculator.parseDate(bill.dueDate).day;
+            dueInMonth = roundPesos(dueInMonth + bill.remainingAmount);
+            final prefixTag = bill.isOverdue ? 'Overdue · ' : '';
+            events.add(CalendarEvent(
+              day: day,
+              type: 'due',
+              landId: l.id,
+              landName: l.name,
+              amount: bill.remainingAmount,
+              label: '$prefixTag${l.name} (${bill.monthLabel}) ${formatPeso(bill.remainingAmount)}',
+            ));
+          }
+          if (!bill.isPaid &&
+              bill.statementDate != null &&
+              bill.statementDate!.startsWith(prefix) &&
+              bill.remainingAmount > 0) {
+            final sDay = InstallmentCalculator.parseDate(bill.statementDate!).day;
+            events.add(CalendarEvent(
+              day: sDay,
+              type: 'statement',
+              landId: l.id,
+              landName: l.name,
+              amount: bill.remainingAmount,
+              label: '${l.name} ${bill.monthLabel} Bill Ready',
+            ));
+          }
+        }
+        continue;
+      }
+
       for (final row in l.schedule) {
         if (!row.isPaid && row.dueDateIso.startsWith(prefix)) {
           final dueAmt = row.remainingAmount;
           if (dueAmt > 0) {
-            dueInMonth += dueAmt;
+            dueInMonth = roundPesos(dueInMonth + dueAmt);
             final suffix = l.termMonths > 1 ? ' (${row.index}/${l.termMonths})' : '';
             events.add(CalendarEvent(
               day: row.dueDate.day,
@@ -383,13 +416,14 @@ class DemoWorldStore {
     }
 
     final upcoming = activeLoans.map((l) {
+      final nextBill = l.bills.where((b) => !b.isPaid).firstOrNull;
       return UpcomingDueItem(
         landId: l.id,
         landName: l.name,
         structureType: l.structureType,
-        dueDate: l.dueDate,
-        dueDateLabel: l.dueDateLabel,
-        amountDue: l.nextInstallmentDue,
+        dueDate: nextBill?.dueDate ?? l.dueDate,
+        dueDateLabel: nextBill?.dueDateLabel ?? l.dueDateLabel,
+        amountDue: nextBill?.remainingAmount ?? l.nextInstallmentDue,
         stage: l.stage,
         stageLabel: l.stageLabel,
         sharedWithInitials: l.owners.where((o) => !o.isSelf).map((o) => o.initials).toList(),
@@ -407,22 +441,22 @@ class DemoWorldStore {
     final periodLabel = '${kFullMonths[now.month - 1]} ${now.year}';
 
     final slotKeys = <String>[];
-    final slotPaid = <String, int>{};
-    final slotSaved = <String, int>{};
+    final slotPaid = <String, double>{};
+    final slotSaved = <String, double>{};
     final slotLabels = <String, String>{};
     for (var offset = 5; offset >= 0; offset--) {
       final d = DateTime.utc(now.year, now.month - offset, 1);
       final k = '${d.year}-${d.month.toString().padLeft(2, '0')}';
       slotKeys.add(k);
-      slotPaid[k] = 0;
-      slotSaved[k] = 0;
+      slotPaid[k] = 0.0;
+      slotSaved[k] = 0.0;
       slotLabels[k] = kShortMonths[d.month - 1];
     }
 
-    var paidThisMonth = 0;
+    var paidThisMonth = 0.0;
     var paidCount = 0;
-    var savedThisMonth = 0;
-    var prevTotal = 0;
+    var savedThisMonth = 0.0;
+    var prevTotal = 0.0;
     final contrib = <String, LandContribution>{};
     final landById = {for (final l in lands) l.id: l};
 
@@ -433,17 +467,17 @@ class DemoWorldStore {
 
       if (slotPaid.containsKey(ym)) {
         if (isSavings) {
-          slotSaved[ym] = (slotSaved[ym] ?? 0) + p.amount;
+          slotSaved[ym] = roundPesos((slotSaved[ym] ?? 0.0) + p.amount);
         } else {
-          slotPaid[ym] = (slotPaid[ym] ?? 0) + p.amount;
+          slotPaid[ym] = roundPesos((slotPaid[ym] ?? 0.0) + p.amount);
         }
       }
 
       if (ym == currentPrefix) {
         if (isSavings) {
-          savedThisMonth += p.amount;
+          savedThisMonth = roundPesos(savedThisMonth + p.amount);
         } else {
-          paidThisMonth += p.amount;
+          paidThisMonth = roundPesos(paidThisMonth + p.amount);
           paidCount += 1;
         }
         final prev = contrib[p.landId];
@@ -452,20 +486,20 @@ class DemoWorldStore {
           landName: p.landName,
           category: land?.category ?? 'my_lands',
           structureType: land?.structureType ?? 'farm',
-          amount: (prev?.amount ?? 0) + p.amount,
+          amount: roundPesos((prev?.amount ?? 0.0) + p.amount),
         );
       } else if (ym == prevPrefix) {
-        prevTotal += p.amount;
+        prevTotal = roundPesos(prevTotal + p.amount);
       }
     }
 
-    final currentTotal = paidThisMonth + savedThisMonth;
+    final currentTotal = roundPesos(paidThisMonth + savedThisMonth);
     final paceDelta = prevTotal > 0 ? (((currentTotal - prevTotal) / prevTotal) * 100).round() : 0;
     final remainingDebt =
-        lands.where((l) => !l.isSavings).fold<int>(0, (s, l) => s + l.remainingAmount);
+        roundPesos(lands.where((l) => !l.isSavings).fold<double>(0.0, (s, l) => s + l.remainingAmount));
 
     var projectedLabel = 'No active loans';
-    if (remainingDebt > 0) {
+    if (remainingDebt > 0.009) {
       if (currentTotal > 0) {
         final monthsLeft = (remainingDebt / currentTotal).ceil();
         final target = DateTime.utc(now.year, now.month + monthsLeft, 1);
@@ -482,8 +516,8 @@ class DemoWorldStore {
         MonthlyTrendPoint(
           monthKey: k,
           label: slotLabels[k]!,
-          paid: slotPaid[k] ?? 0,
-          saved: slotSaved[k] ?? 0,
+          paid: slotPaid[k] ?? 0.0,
+          saved: slotSaved[k] ?? 0.0,
         ),
     ];
 
@@ -509,25 +543,26 @@ class DemoWorldStore {
     required String category,
     String? planType,
     required String structureType,
-    required int totalAmount,
-    int? principalAmount,
+    required double totalAmount,
+    double? principalAmount,
     int? termMonths,
-    int? monthlyDue,
+    double? monthlyDue,
     double interestRate = 0,
     double processingFeeRate = 0,
     String processingFeeMode = 'none',
     int? billingDay,
     bool isZeroInterest = false,
-    int shippingFee = 0,
-    int voucherDiscount = 0,
+    double shippingFee = 0,
+    double voucherDiscount = 0,
     String shopName = '',
     double lateFeeRate = 0,
     bool monthlyDueOverride = false,
     required String dueDate,
     required List<LandProduct> products,
+    List<MonthlyBill> bills = const [],
     required List<LandOwnerShare> owners,
   }) {
-    final safeTotal = math.max(1, totalAmount);
+    final safeTotal = roundPesos(math.max(0.01, totalAmount));
     final resolvedPlanType = planType ??
         (category == 'savings' || structureType == 'orchard' ? 'savings' : 'loan');
     final resolvedStructure = resolvedPlanType == 'spaylater' ? 'spaylater' : structureType;
@@ -537,10 +572,10 @@ class DemoWorldStore {
                 : 1))
         .clamp(1, 120);
     final resolvedMonthly = monthlyDue != null && monthlyDue > 0
-        ? monthlyDue
-        : math.min(safeTotal, math.max(1, (safeTotal / resolvedTerm).ceil()));
+        ? roundPesos(monthlyDue)
+        : roundPesos(math.min(safeTotal, math.max(0.01, safeTotal / resolvedTerm)));
     final resolvedPrincipal =
-        principalAmount != null && principalAmount > 0 ? principalAmount : safeTotal;
+        principalAmount != null && principalAmount > 0 ? roundPesos(principalAmount) : safeTotal;
     final cleanDue = dueDate.length >= 10 ? dueDate.substring(0, 10) : dueDate;
     final resolvedBillingDay =
         (billingDay ?? InstallmentCalculator.parseDate(cleanDue).day).clamp(1, 31);
@@ -719,9 +754,10 @@ class DemoWorldStore {
       level: 1,
       owners: initialOwners,
       products: normalizedProducts,
+      bills: bills,
     );
 
-    if (hasExplicitProductTotals) {
+    if (hasExplicitProductTotals || bills.isNotEmpty || resolvedPlanType == 'spaylater') {
       plot = _recalculateLandFromProducts(plot);
     }
 
@@ -732,23 +768,168 @@ class DemoWorldStore {
     return plot;
   }
 
+  LandPlot importScannedBill({
+    String? landId,
+    String? landName,
+    required String provider,
+    required int billingDay,
+    bool replaceExisting = false,
+    required List<LandProduct> items,
+    required List<MonthlyBill> bills,
+  }) {
+    final isSpayLater = provider == 'spaylater';
+    final planType = isSpayLater ? 'spaylater' : 'loan';
+    final structureType = isSpayLater ? 'spaylater' : (provider == 'gloan' ? 'hotel' : 'farm');
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+
+    var idx = landId != null ? lands.indexWhere((l) => l.id == landId) : -1;
+    if (idx == -1 && isSpayLater) {
+      idx = lands.indexWhere((l) => l.isSpayLater);
+    }
+
+    final sortedBills = List<MonthlyBill>.from(bills)
+      ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
+    final defaultDue = sortedBills.isNotEmpty
+        ? sortedBills.first.dueDate
+        : (items.where((i) => i.dueDate.length >= 10).firstOrNull?.dueDate ??
+            InstallmentCalculator.toIsoDate(DateTime.now().add(const Duration(days: 30))));
+
+    final normalizedItems = items
+        .map(
+          (item) => _normalizeProduct(
+            item.id.isEmpty ? item.copyWith(id: _nextId('prod')) : item,
+            planType: planType,
+            defaultTerm: item.effectiveTermMonths,
+            defaultRate: item.interestRate,
+            defaultFeeRate: item.processingFeeRate,
+            defaultZeroInterest: item.isZeroInterest,
+            feeMode: 'none',
+            defaultDue: item.dueDate.isNotEmpty ? item.dueDate : defaultDue,
+            nowIso: nowIso,
+          ),
+        )
+        .toList();
+
+    final normalizedBills = sortedBills
+        .map(
+          (b) => b.copyWith(
+            id: b.id.isEmpty || b.id.startsWith('proj_') ? _nextId('bill') : b.id,
+            isManualOverride: true,
+          ),
+        )
+        .toList();
+
+    if (idx == -1) {
+      final approxTotal = roundPesos(
+        math.max(
+          1.0,
+          normalizedBills.fold<double>(0.0, (s, b) => s + b.billAmount) > 0
+              ? normalizedBills.fold<double>(0.0, (s, b) => s + b.billAmount)
+              : normalizedItems.fold<double>(0.0, (s, i) => s + i.effectiveTotalAmount),
+        ),
+      );
+      final name = landName?.trim().isNotEmpty == true
+          ? landName!.trim()
+          : (isSpayLater ? 'SPayLater Hub' : provider == 'gloan' ? 'GLoan' : 'SLoan');
+      return createLand(
+        name: name,
+        purpose: isSpayLater ? 'Shopee SPayLater Bills' : '$name Installments',
+        category: 'my_lands',
+        planType: planType,
+        structureType: structureType,
+        totalAmount: approxTotal,
+        principalAmount: approxTotal,
+        termMonths: math.max(1, normalizedBills.length),
+        billingDay: billingDay,
+        dueDate: defaultDue,
+        products: normalizedItems,
+        bills: normalizedBills,
+        owners: const [],
+      );
+    }
+
+    final existing = lands[idx];
+    final nextProducts = replaceExisting && normalizedItems.isNotEmpty
+        ? normalizedItems
+        : [...existing.products, ...normalizedItems];
+    final billMap = <String, MonthlyBill>{};
+    if (!replaceExisting || normalizedBills.isEmpty) {
+      for (final b in existing.bills.where((b) => !b.isProjectedOnly)) {
+        billMap[b.billMonth] = b;
+      }
+    }
+    for (final b in normalizedBills) {
+      final prev = billMap[b.billMonth];
+      billMap[b.billMonth] = prev == null
+          ? b
+          : b.copyWith(
+              id: prev.id,
+              paidAmount: math.max(prev.paidAmount, b.paidAmount),
+              status: math.max(prev.paidAmount, b.paidAmount) >= b.billAmount - 0.009
+                  ? 'paid'
+                  : b.status,
+            );
+    }
+
+    final updated = _recalculateLandFromProducts(
+      existing.copyWith(
+        billingDay: billingDay,
+        products: nextProducts,
+        bills: billMap.values.toList(),
+      ),
+    );
+    lands = [...lands]..[idx] = updated;
+    _recalculateCaretakers();
+    syncDueNotifications();
+    return updated;
+  }
+
+  LandPlot upsertMonthlyBill(String landId, MonthlyBill bill) {
+    final idx = lands.indexWhere((l) => l.id == landId);
+    if (idx == -1) throw StateError('Land not found');
+    final land = lands[idx];
+    final stored = <String, MonthlyBill>{
+      for (final b in land.bills.where((b) => !b.isProjectedOnly)) b.billMonth: b,
+    };
+    stored[bill.billMonth] = bill.copyWith(
+      id: bill.id.isEmpty || bill.id.startsWith('proj_') ? _nextId('bill') : bill.id,
+      isManualOverride: true,
+    );
+    final updated = _recalculateLandFromProducts(land.copyWith(bills: stored.values.toList()));
+    lands = [...lands]..[idx] = updated;
+    _recalculateCaretakers();
+    syncDueNotifications();
+    return updated;
+  }
+
+  LandPlot deleteMonthlyBill(String landId, String billId) {
+    final idx = lands.indexWhere((l) => l.id == landId);
+    if (idx == -1) throw StateError('Land not found');
+    final land = lands[idx];
+    final remaining = land.bills.where((b) => !b.isProjectedOnly && b.id != billId).toList();
+    final updated = _recalculateLandFromProducts(land.copyWith(bills: remaining));
+    lands = [...lands]..[idx] = updated;
+    _recalculateCaretakers();
+    return updated;
+  }
+
   LandPlot updateLand(
     String landId, {
     String? name,
     String? purpose,
     String? planType,
     String? structureType,
-    int? totalAmount,
-    int? principalAmount,
+    double? totalAmount,
+    double? principalAmount,
     int? termMonths,
-    int? monthlyDue,
+    double? monthlyDue,
     double? interestRate,
     double? processingFeeRate,
     String? processingFeeMode,
     int? billingDay,
     bool? isZeroInterest,
-    int? shippingFee,
-    int? voucherDiscount,
+    double? shippingFee,
+    double? voucherDiscount,
     String? shopName,
     double? lateFeeRate,
     bool? monthlyDueOverride,
@@ -759,10 +940,10 @@ class DemoWorldStore {
     final existing = lands[idx];
 
     final nextPlanType = planType ?? existing.planType;
-    final nextTotal = math.max(1, totalAmount ?? existing.totalAmount);
-    final nextPaid = existing.paidAmount.clamp(0, nextTotal);
+    final nextTotal = roundPesos(math.max(0.01, totalAmount ?? existing.totalAmount));
+    final nextPaid = roundPesos(existing.paidAmount.clamp(0.0, nextTotal));
     final nextTerm = (termMonths ?? existing.termMonths).clamp(1, 120);
-    final nextMonthly = monthlyDue ?? existing.monthlyDue;
+    final nextMonthly = roundPesos(monthlyDue ?? existing.monthlyDue);
     final cleanDue = dueDate != null && dueDate.length >= 10
         ? dueDate.substring(0, 10)
         : (dueDate ?? existing.dueDate);
@@ -947,41 +1128,50 @@ class DemoWorldStore {
             .firstOrNull ??
         self;
     final term = (raw.termMonths > 0 ? raw.termMonths : defaultTerm).clamp(1, 120);
+    final paidInst = raw.paidInstallments.clamp(0, term - 1);
+    final remTerms = math.max(1, term - paidInst);
+    final itemType = raw.itemType.isNotEmpty
+        ? raw.itemType
+        : (RegExp(r'cash advance|sloan|gloan', caseSensitive: false).hasMatch(raw.name)
+            ? 'cash_advance'
+            : 'product');
     final zero = raw.isZeroInterest || (raw.interestRate == 0 && defaultZeroInterest);
     final rate = zero ? 0.0 : (raw.interestRate > 0 ? raw.interestRate : defaultRate);
     final feeRate = raw.processingFeeRate > 0 ? raw.processingFeeRate : defaultFeeRate;
-    final ship = math.max(0, raw.shippingFee);
-    final voucher = math.max(0, raw.voucherDiscount);
-    final financed = planType == 'spaylater' ? math.max(0, raw.amount + ship - voucher) : raw.amount;
+    final ship = roundPesos(math.max(0.0, raw.shippingFee));
+    final voucher = roundPesos(math.max(0.0, raw.voucherDiscount));
+    final financed = roundPesos(planType == 'spaylater' ? math.max(0.0, raw.amount + ship - voucher) : raw.amount);
 
-    var total = raw.totalAmount;
-    var monthly = raw.monthlyDue;
+    var total = roundPesos(raw.totalAmount);
+    var monthly = roundPesos(raw.monthlyDue);
     if (total <= 0) {
       if (monthly > 0 && planType != 'savings') {
-        total = monthly * term;
+        total = roundPesos(monthly * remTerms);
       } else if (planType == 'savings') {
         total = financed;
       } else {
-        final interest = (financed * (rate / 100.0) * term).round();
-        final addedFee = feeMode == 'added' ? (financed * (feeRate / 100.0)).round() : 0;
-        total = financed + interest + addedFee;
+        final interest = roundPesos(financed * (rate / 100.0) * remTerms);
+        final addedFee = feeMode == 'added' ? roundPesos(financed * (feeRate / 100.0)) : 0.0;
+        total = roundPesos(financed + interest + addedFee);
       }
     }
-    total = math.max(1, total);
+    total = roundPesos(math.max(0.01, total));
     if (monthly <= 0) {
-      monthly = math.max(1, (total / term).ceil());
+      monthly = roundPesos(math.max(0.01, total / remTerms));
     }
 
     return LandProduct(
       id: raw.id.isEmpty ? _nextId('prod') : raw.id,
       name: raw.name.trim(),
-      amount: math.max(1, raw.amount),
+      amount: roundPesos(math.max(0.01, raw.amount)),
       caretakerId: owner.id,
       caretakerName: owner.isSelf ? 'You' : owner.name,
       caretakerInitials: owner.initials,
       caretakerAvatarKey: owner.avatarKey,
       caretakerColorTone: owner.colorTone,
       termMonths: term,
+      paidInstallments: paidInst,
+      itemType: itemType,
       interestRate: rate,
       processingFeeRate: feeRate,
       isZeroInterest: zero,
@@ -998,30 +1188,31 @@ class DemoWorldStore {
   }
 
   LandPlot _recalculateLandFromProducts(LandPlot land) {
-    if (land.products.isEmpty) return land;
+    final storedBills = land.bills.where((b) => !b.isProjectedOnly).toList();
+    if (land.products.isEmpty && storedBills.isEmpty) return land;
     final self = _selfCaretaker;
-    var principalSum = 0;
-    var totalSum = 0;
-    var monthlySum = 0;
+    var principalSum = 0.0;
+    var totalSum = 0.0;
+    var monthlySum = 0.0;
     var maxTerm = 1;
-    var shippingSum = 0;
-    var voucherSum = 0;
+    var shippingSum = 0.0;
+    var voucherSum = 0.0;
     var allZero = true;
     var earliestDue = land.effectiveFirstDueDate;
-    final shareByCaretaker = <String, int>{};
+    final shareByCaretaker = <String, double>{};
 
     for (final p in land.products) {
       final financed =
-          land.isSpayLater ? math.max(0, p.amount + p.shippingFee - p.voucherDiscount) : p.amount;
+          roundPesos(land.isSpayLater ? math.max(0.0, p.amount + p.shippingFee - p.voucherDiscount) : p.amount);
       final itemTotal = p.effectiveTotalAmount;
-      final itemTerm = p.effectiveTermMonths;
+      final itemRemTerms = p.remainingInstallments;
       final itemMonthly = p.effectiveMonthlyDue;
-      principalSum += financed;
-      totalSum += itemTotal;
-      monthlySum += itemMonthly;
-      if (itemTerm > maxTerm) maxTerm = itemTerm;
-      shippingSum += p.shippingFee;
-      voucherSum += p.voucherDiscount;
+      principalSum = roundPesos(principalSum + financed);
+      totalSum = roundPesos(totalSum + itemTotal);
+      monthlySum = roundPesos(monthlySum + itemMonthly);
+      if (itemRemTerms > maxTerm) maxTerm = itemRemTerms;
+      shippingSum = roundPesos(shippingSum + p.shippingFee);
+      voucherSum = roundPesos(voucherSum + p.voucherDiscount);
       if (!p.isZeroInterest && p.interestRate > 0) allZero = false;
       if (p.dueDate.length >= 10 &&
           (earliestDue.isEmpty || p.dueDate.substring(0, 10).compareTo(earliestDue) < 0)) {
@@ -1031,32 +1222,81 @@ class DemoWorldStore {
           (p.caretakerId != null && caretakers.any((c) => c.id == p.caretakerId))
               ? p.caretakerId!
               : self.id;
-      shareByCaretaker[ownerId] = (shareByCaretaker[ownerId] ?? 0) + itemTotal;
+      shareByCaretaker[ownerId] = roundPesos((shareByCaretaker[ownerId] ?? 0.0) + itemTotal);
     }
 
-    final nextTotal = math.max(1, totalSum);
-    final nextPrincipal = math.max(1, principalSum > 0 ? principalSum : nextTotal);
-    final nextPaid = land.paidAmount.clamp(0, nextTotal);
-    final nextMonthly = math.min(nextTotal, math.max(1, monthlySum));
+    for (final sb in storedBills) {
+      if (sb.dueDate.length >= 10 &&
+          (earliestDue.isEmpty || sb.dueDate.substring(0, 10).compareTo(earliestDue) < 0)) {
+        earliestDue = sb.dueDate.substring(0, 10);
+      }
+    }
+
+    final projectedBills = !land.isSavings && (land.isSpayLater || storedBills.isNotEmpty || land.products.isNotEmpty)
+        ? InstallmentCalculator.buildMonthlyBills(
+            planType: land.planType,
+            billingDay: land.billingDay,
+            defaultDueDate: earliestDue,
+            products: land.products
+                .map((p) => (
+                      id: p.id,
+                      name: p.name,
+                      termMonths: p.effectiveTermMonths,
+                      paidInstallments: p.effectivePaidInstallments,
+                      monthlyDue: p.effectiveMonthlyDue,
+                      totalAmount: p.effectiveTotalAmount,
+                      dueDate: p.dueDate.isNotEmpty ? p.dueDate : earliestDue,
+                      caretakerId: p.caretakerId,
+                      caretakerName: p.caretakerName,
+                      caretakerInitials: p.caretakerInitials,
+                      caretakerColorTone: p.caretakerColorTone,
+                      itemType: p.itemType,
+                    ))
+                .toList(),
+            storedBills: storedBills,
+          )
+        : const <MonthlyBill>[];
+
+    final billsTotalSum = roundPesos(projectedBills.fold<double>(0.0, (s, b) => s + b.billAmount));
+    final useBillsTotals = storedBills.isNotEmpty && billsTotalSum > 0;
+    final nextTotal = roundPesos(math.max(0.01, useBillsTotals ? billsTotalSum : totalSum));
+    final nextPrincipal = roundPesos(math.max(0.01, principalSum > 0 ? principalSum : nextTotal));
+    final nextPaid = roundPesos(land.paidAmount.clamp(0.0, nextTotal));
+    final nextUnpaidBill = projectedBills.where((b) => !b.isPaid).firstOrNull;
+    final nextMonthly = roundPesos(
+      nextUnpaidBill != null && nextUnpaidBill.remainingAmount > 0
+          ? math.min(nextTotal, nextUnpaidBill.remainingAmount)
+          : math.min(nextTotal, math.max(0.01, monthlySum > 0 ? monthlySum : nextTotal)),
+    );
+    final effectiveTerm = math.max(maxTerm, projectedBills.length);
     final nextDue = InstallmentCalculator.resolveNextUnpaidDueDate(
       planType: land.planType,
       totalAmount: nextTotal,
       paidAmount: nextPaid,
       monthlyDue: nextMonthly,
-      termMonths: maxTerm,
+      termMonths: effectiveTerm,
       firstDueDate: earliestDue,
       billingDay: land.billingDay,
+      bills: projectedBills.isNotEmpty ? projectedBills : null,
     );
+
+    if (useBillsTotals) {
+      final assignedSoFar = roundPesos(shareByCaretaker.values.fold<double>(0.0, (s, v) => s + v));
+      final delta = roundPesos(nextTotal - assignedSoFar);
+      if (delta > 0.009) {
+        shareByCaretaker[self.id] = roundPesos((shareByCaretaker[self.id] ?? 0.0) + delta);
+      }
+    }
 
     final existingByCt = {for (final o in land.owners) o.caretakerId: o};
     final nextOwners = <LandOwnerShare>[];
     final seen = <String>{};
 
-    void addOrUpdateOwner(String ctId, int share) {
+    void addOrUpdateOwner(String ctId, double share) {
       if (!seen.add(ctId)) return;
       final existing = existingByCt[ctId];
       if (existing != null) {
-        nextOwners.add(existing.copyWith(shareAmount: share));
+        nextOwners.add(existing.copyWith(shareAmount: roundPesos(share)));
       } else {
         final ct = caretakers.where((c) => c.id == ctId).firstOrNull;
         if (ct != null) {
@@ -1070,7 +1310,7 @@ class DemoWorldStore {
               avatarKey: ct.avatarKey,
               colorTone: ct.colorTone,
               isSelf: ct.isSelf,
-              shareAmount: share,
+              shareAmount: roundPesos(share),
               paidAmount: 0,
             ),
           );
@@ -1078,7 +1318,7 @@ class DemoWorldStore {
       }
     }
 
-    addOrUpdateOwner(self.id, shareByCaretaker[self.id] ?? 0);
+    addOrUpdateOwner(self.id, shareByCaretaker[self.id] ?? 0.0);
     for (final entry in shareByCaretaker.entries) {
       if (entry.key == self.id) continue;
       addOrUpdateOwner(entry.key, entry.value);
@@ -1086,7 +1326,7 @@ class DemoWorldStore {
     for (final existing in land.owners) {
       if (seen.contains(existing.caretakerId)) continue;
       if (existing.paidAmount > 0) {
-        nextOwners.add(existing.copyWith(shareAmount: 0));
+        nextOwners.add(existing.copyWith(shareAmount: 0.0));
       }
     }
 
@@ -1101,7 +1341,7 @@ class DemoWorldStore {
       principalAmount: nextPrincipal,
       totalAmount: nextTotal,
       paidAmount: nextPaid,
-      termMonths: maxTerm,
+      termMonths: effectiveTerm,
       monthlyDue: nextMonthly,
       isZeroInterest: allZero,
       shippingFee: shippingSum,
@@ -1110,26 +1350,29 @@ class DemoWorldStore {
       firstDueDate: earliestDue,
       dueDateLabel: land.isSavings && nextPaid >= nextTotal ? 'Goal' : formatMonthDay(nextDue),
       owners: nextOwners,
+      bills: projectedBills,
     );
   }
 
   (LandPlot, int, bool) logPayment({
     required String landId,
     String? caretakerId,
-    required int amount,
+    required double amount,
     required String method,
     required String referenceNote,
+    String? billMonth,
   }) {
     final index = lands.indexWhere((l) => l.id == landId);
     if (index == -1) throw StateError('Land not found');
-    if (amount <= 0) throw ArgumentError('Payment amount must be greater than 0');
+    final safeAmount = roundPesos(amount);
+    if (safeAmount <= 0) throw ArgumentError('Payment amount must be greater than 0');
 
     final land = lands[index];
-    if (land.remainingAmount <= 0) {
+    if (land.remainingAmount <= 0.009) {
       throw StateError('This land is already fully paid off.');
     }
 
-    final appliedAmount = math.min(amount, land.remainingAmount);
+    final appliedAmount = roundPesos(math.min(safeAmount, land.remainingAmount));
     final prevStage = land.stage;
     final payer = caretakers.firstWhere(
       (c) => c.id == caretakerId,
@@ -1138,12 +1381,38 @@ class DemoWorldStore {
 
     final updatedOwners = land.owners.map((o) {
       if (o.caretakerId == payer.id) {
-        return o.copyWith(paidAmount: o.paidAmount + appliedAmount);
+        return o.copyWith(paidAmount: roundPesos(o.paidAmount + appliedAmount));
       }
       return o;
     }).toList();
 
-    final newPaid = land.paidAmount + appliedAmount;
+    final now = DateTime.now();
+    final todayIso = InstallmentCalculator.toIsoDate(now);
+    final targetBill = billMonth != null
+        ? land.bills.where((b) => b.billMonth == billMonth).firstOrNull
+        : land.bills.where((b) => !b.isPaid).firstOrNull;
+
+    var updatedBills = land.bills;
+    if (targetBill != null) {
+      final nextBillPaid = roundPesos(math.min(targetBill.billAmount, targetBill.paidAmount + appliedAmount));
+      final nextBillRem = roundPesos(math.max(0.0, targetBill.billAmount - nextBillPaid));
+      final nextStatus = nextBillRem <= 0.009
+          ? 'paid'
+          : (targetBill.dueDate.compareTo(todayIso) < 0 ? 'overdue' : 'partial');
+      updatedBills = land.bills.map((b) {
+        if (b.billMonth == targetBill.billMonth) {
+          return b.copyWith(
+            id: b.isProjectedOnly ? _nextId('bill') : b.id,
+            paidAmount: nextBillPaid,
+            remainingAmount: nextBillRem,
+            status: nextStatus,
+          );
+        }
+        return b;
+      }).toList();
+    }
+
+    final newPaid = roundPesos(land.paidAmount + appliedAmount);
     final nextDue = InstallmentCalculator.resolveNextUnpaidDueDate(
       planType: land.planType,
       totalAmount: land.totalAmount,
@@ -1152,15 +1421,21 @@ class DemoWorldStore {
       termMonths: land.termMonths,
       firstDueDate: land.effectiveFirstDueDate,
       billingDay: land.billingDay,
+      bills: updatedBills.isNotEmpty ? updatedBills : null,
     );
+    final nextUnpaidBill = updatedBills.where((b) => !b.isPaid).firstOrNull;
+    final nextMonthly =
+        nextUnpaidBill != null && nextUnpaidBill.remainingAmount > 0 ? nextUnpaidBill.remainingAmount : land.monthlyDue;
 
     final updatedLand = land.copyWith(
       paidAmount: newPaid,
+      monthlyDue: nextMonthly,
       dueDate: nextDue,
       dueDateLabel: land.isSavings && newPaid >= land.totalAmount
           ? 'Goal'
           : formatMonthDay(nextDue),
       owners: updatedOwners,
+      bills: updatedBills,
     );
 
     final xpEarned = (appliedAmount / 10).round().clamp(25, 10000);
@@ -1171,8 +1446,6 @@ class DemoWorldStore {
       deltaXp: xpEarned,
     );
 
-    final now = DateTime.now();
-    final todayIso = InstallmentCalculator.toIsoDate(now);
     final isoNow = now.toUtc().toIso8601String();
     final nextStreak = InstallmentCalculator.computeUpdatedStreak(
       user.streakDays,
@@ -1202,7 +1475,9 @@ class DemoWorldStore {
         isSelf: payer.isSelf,
         amount: appliedAmount,
         method: method,
-        referenceNote: referenceNote,
+        referenceNote: referenceNote.isNotEmpty
+            ? referenceNote
+            : (targetBill != null ? '${targetBill.monthLabel} Bill' : ''),
         xpEarned: xpEarned,
         paidAt: isoNow,
         dateLabel: formatMonthDay(isoNow),
@@ -1271,10 +1546,10 @@ class DemoWorldStore {
     final lIdx = lands.indexWhere((l) => l.id == payment.landId);
     if (lIdx != -1) {
       final land = lands[lIdx];
-      final newPaid = math.max(0, land.paidAmount - payment.amount);
+      final newPaid = roundPesos(math.max(0.0, land.paidAmount - payment.amount));
       final updatedOwners = land.owners.map((o) {
         if (o.caretakerId == payment.caretakerId) {
-          return o.copyWith(paidAmount: math.max(0, o.paidAmount - payment.amount));
+          return o.copyWith(paidAmount: roundPesos(math.max(0.0, o.paidAmount - payment.amount)));
         }
         return o;
       }).toList();
@@ -1394,7 +1669,7 @@ class DemoWorldStore {
     _recalculateCaretakers();
   }
 
-  void assignOwnerToLand(String landId, Caretaker caretaker, int shareAmount) {
+  void assignOwnerToLand(String landId, Caretaker caretaker, double shareAmount) {
     final idx = lands.indexWhere((l) => l.id == landId);
     if (idx == -1) return;
     final land = lands[idx];
@@ -1592,15 +1867,15 @@ class DemoWorldStore {
 
   void _recalculateCaretakers() {
     caretakers = caretakers.map((ct) {
-      var share = 0;
-      var paid = 0;
+      var share = 0.0;
+      var paid = 0.0;
       var count = 0;
       LandPlot? primary;
       for (final land in lands) {
         for (final owner in land.owners) {
           if (owner.caretakerId == ct.id) {
-            share += owner.shareAmount;
-            paid += owner.paidAmount;
+            share = roundPesos(share + owner.shareAmount);
+            paid = roundPesos(paid + owner.paidAmount);
             count += 1;
             primary ??= land;
           }

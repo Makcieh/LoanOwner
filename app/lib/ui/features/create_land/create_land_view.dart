@@ -7,6 +7,7 @@ import '../../../domain/models/models.dart';
 import '../../core/theme/loanowner_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/app_shell.dart';
+import '../../core/widgets/bill_screenshot_import_dialog.dart';
 import '../../core/widgets/floating_land_island.dart';
 import '../../core/widgets/tactile_components.dart';
 
@@ -52,7 +53,7 @@ class _CreateLandViewState extends State<CreateLandView> {
   late DateTime _firstDueDate;
 
   final List<LandProduct> _products = [];
-  final Map<String, int> _ownerShares = {};
+  final Map<String, double> _ownerShares = {};
   bool _initializedOwners = false;
   bool _submitting = false;
   bool _plantedSuccess = false;
@@ -96,14 +97,15 @@ class _CreateLandViewState extends State<CreateLandView> {
   double _parseDouble(TextEditingController c) =>
       double.tryParse(c.text.replaceAll(',', '').trim()) ?? 0.0;
 
-  int get _rawAmount => math.max(0, _parseInt(_amountController));
-  int get _shippingFee => _planType == 'spaylater' ? math.max(0, _parseInt(_shippingController)) : 0;
-  int get _voucherDiscount =>
-      _planType == 'spaylater' ? math.max(0, _parseInt(_voucherController)) : 0;
+  double get _rawAmount => math.max(0.0, parsePesos(_amountController.text));
+  double get _shippingFee =>
+      _planType == 'spaylater' ? math.max(0.0, parsePesos(_shippingController.text)) : 0.0;
+  double get _voucherDiscount =>
+      _planType == 'spaylater' ? math.max(0.0, parsePesos(_voucherController.text)) : 0.0;
 
   /// Base amount financed (after shipping & voucher for SPayLater; borrowed principal for Loan; target for Savings).
-  int get _financedPrincipal => _planType == 'spaylater'
-      ? math.max(0, _rawAmount + _shippingFee - _voucherDiscount)
+  double get _financedPrincipal => _planType == 'spaylater'
+      ? roundPesos(math.max(0.0, _rawAmount + _shippingFee - _voucherDiscount))
       : _rawAmount;
 
   double get _interestRate => _planType == 'savings' || _isZeroInterest
@@ -126,9 +128,9 @@ class _CreateLandViewState extends State<CreateLandView> {
     return _termMonths.clamp(1, 120);
   }
 
-  int? get _customMonthlyDue {
+  double? get _customMonthlyDue {
     if (!_monthlyOverride) return null;
-    final val = _parseInt(_monthlyController);
+    final val = parsePesos(_monthlyController.text);
     return val > 0 ? val : null;
   }
 
@@ -153,7 +155,7 @@ class _CreateLandViewState extends State<CreateLandView> {
         isZeroInterest: _isZeroInterest,
       );
 
-  int get _assignedTotal => _ownerShares.values.fold<int>(0, (s, v) => s + v);
+  double get _assignedTotal => roundPesos(_ownerShares.values.fold<double>(0.0, (s, v) => s + v));
 
   String get _effectiveLandName {
     if (_selectedPreset == 'Custom / Other' && _customLoanController.text.trim().isNotEmpty) {
@@ -187,37 +189,37 @@ class _CreateLandViewState extends State<CreateLandView> {
   void _syncAutoMonthlyText() {
     if (_monthlyOverride) return;
     final m = _calc.monthlyDue;
-    _monthlyController.text = m > 0 ? '$m' : '';
+    _monthlyController.text = m > 0 ? formatPesoInput(m) : '';
   }
 
   void _rebalanceOwnersFromProductsOrTotal() {
     final total = _calc.totalPayable;
     if (_products.isNotEmpty) {
-      final rawSum = _products.fold<int>(0, (s, p) => s + p.amount);
+      final rawSum = roundPesos(_products.fold<double>(0.0, (s, p) => s + p.amount));
       if (rawSum > 0) {
-        final rawByOwner = <String, int>{};
+        final rawByOwner = <String, double>{};
         for (final p in _products) {
           final id = p.caretakerId;
           if (id != null && id.isNotEmpty) {
-            rawByOwner[id] = (rawByOwner[id] ?? 0) + p.amount;
+            rawByOwner[id] = roundPesos((rawByOwner[id] ?? 0.0) + p.amount);
           }
         }
         if (rawByOwner.isNotEmpty) {
-          var distributed = 0;
+          var distributed = 0.0;
           final keys = rawByOwner.keys.toList();
           // Keep existing self key if already present even when 0
           final existingSelf = _ownerShares.keys.firstOrNull;
           _ownerShares.clear();
           if (existingSelf != null) {
-            _ownerShares[existingSelf] = 0;
+            _ownerShares[existingSelf] = 0.0;
           }
           for (var i = 0; i < keys.length; i++) {
             final k = keys[i];
             final share = i == keys.length - 1
-                ? math.max(0, total - distributed)
-                : ((rawByOwner[k]! / rawSum) * total).round();
+                ? roundPesos(math.max(0.0, total - distributed))
+                : roundPesos((rawByOwner[k]! / rawSum) * total);
             _ownerShares[k] = share;
-            distributed += share;
+            distributed = roundPesos(distributed + share);
           }
           return;
         }
@@ -366,8 +368,8 @@ class _CreateLandViewState extends State<CreateLandView> {
     if (_products.isEmpty) {
       _amountController.clear();
     } else {
-      final sum = _products.fold<int>(0, (s, p) => s + p.amount);
-      _amountController.text = '$sum';
+      final sum = roundPesos(_products.fold<double>(0.0, (s, p) => s + p.amount));
+      _amountController.text = formatPesoInput(sum);
     }
     _onPlanInputChanged();
   }
@@ -375,7 +377,7 @@ class _CreateLandViewState extends State<CreateLandView> {
   void _addProduct(LoanOwnerController controller) {
     final name = _productNameController.text.trim();
     final qty = _parseInt(_productQtyController).clamp(1, 999);
-    final unitPrice = _parseInt(_productAmountController);
+    final unitPrice = parsePesos(_productAmountController.text);
     if (name.isEmpty || unitPrice <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Enter a product name and price above ₱0.')),
@@ -386,7 +388,7 @@ class _CreateLandViewState extends State<CreateLandView> {
     final ownerId = _selectedProductOwnerId ?? self?.id;
     final owner = controller.caretakers.where((c) => c.id == ownerId).firstOrNull ?? self;
     final label = qty > 1 ? '$name ×$qty' : name;
-    final lineTotal = unitPrice * qty;
+    final lineTotal = roundPesos(unitPrice * qty);
     setState(() {
       _products.add(
         LandProduct(
@@ -458,11 +460,15 @@ class _CreateLandViewState extends State<CreateLandView> {
     if (_ownerShares.isEmpty) return;
     final total = _calc.totalPayable;
     final keys = _ownerShares.keys.toList();
-    final each = total ~/ keys.length;
-    final remainder = total - each * keys.length;
+    final each = roundPesos(total / keys.length);
+    var distributed = 0.0;
     setState(() {
       for (var i = 0; i < keys.length; i++) {
-        _ownerShares[keys[i]] = each + (i == 0 ? remainder : 0);
+        final share = i == keys.length - 1
+            ? roundPesos(math.max(0.0, total - distributed))
+            : each;
+        _ownerShares[keys[i]] = share;
+        distributed = roundPesos(distributed + share);
       }
     });
   }
@@ -475,7 +481,7 @@ class _CreateLandViewState extends State<CreateLandView> {
       if (!mounted) return;
       setState(() {
         _inviteNameController.clear();
-        _ownerShares[ct.id] = 0;
+        _ownerShares[ct.id] = 0.0;
       });
     } catch (e) {
       if (!mounted) return;
@@ -541,25 +547,25 @@ class _CreateLandViewState extends State<CreateLandView> {
         _ => 'General Goal',
       };
 
-      final rawSum = _products.fold<int>(0, (s, p) => s + p.amount);
+      final rawSum = roundPesos(_products.fold<double>(0.0, (s, p) => s + p.amount));
       final preparedProducts = <LandProduct>[];
-      var distributedTotal = 0;
-      var distributedMonthly = 0;
+      var distributedTotal = 0.0;
+      var distributedMonthly = 0.0;
       for (var i = 0; i < _products.length; i++) {
         final p = _products[i];
         final isLast = i == _products.length - 1;
         final itemTotal = rawSum > 0
             ? (isLast
-                ? math.max(1, calc.totalPayable - distributedTotal)
-                : math.max(1, ((p.amount / rawSum) * calc.totalPayable).round()))
+                ? roundPesos(math.max(0.01, calc.totalPayable - distributedTotal))
+                : roundPesos(math.max(0.01, (p.amount / rawSum) * calc.totalPayable)))
             : p.amount;
         final itemMonthly = rawSum > 0 && calc.monthlyDue > 0
             ? (isLast
-                ? math.max(1, calc.monthlyDue - distributedMonthly)
-                : math.max(1, ((p.amount / rawSum) * calc.monthlyDue).round()))
-            : math.max(1, (itemTotal / calc.termMonths).ceil());
-        distributedTotal += itemTotal;
-        distributedMonthly += itemMonthly;
+                ? roundPesos(math.max(0.01, calc.monthlyDue - distributedMonthly))
+                : roundPesos(math.max(0.01, (p.amount / rawSum) * calc.monthlyDue)))
+            : roundPesos(math.max(0.01, itemTotal / calc.termMonths));
+        distributedTotal = roundPesos(distributedTotal + itemTotal);
+        distributedMonthly = roundPesos(distributedMonthly + itemMonthly);
         preparedProducts.add(
           p.copyWith(
             termMonths: calc.termMonths,
@@ -944,6 +950,88 @@ class _CreateLandViewState extends State<CreateLandView> {
                   );
                 },
               ),
+              if (_planType != 'savings') ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: cs.secondaryContainer.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
+                    border: Border.all(color: cs.secondary.withValues(alpha: 0.4)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.document_scanner_outlined, size: 18, color: cs.secondary),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Auto-input from Shopee / GCash Screenshot',
+                              style: tt.titleSmall,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Upload scrolling screenshots of Bill Details & My Bills (or paste bill text) to auto-fill exact centavos, [k/n] installments, and overdue months.',
+                        style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              final imported = await showBillScreenshotImportDialog(
+                                context,
+                                targetLand: _planType == 'spaylater'
+                                    ? controller.spayLaterHub
+                                    : null,
+                                initialProvider: _planType == 'spaylater'
+                                    ? 'spaylater'
+                                    : _selectedPreset == 'GLoan'
+                                        ? 'gloan'
+                                        : 'sloan',
+                                initialTab: 0,
+                              );
+                              if (imported != null && context.mounted) {
+                                context.go('/lands/${imported.id}');
+                              }
+                            },
+                            icon: const Icon(Icons.help_outline, size: 16),
+                            label: const Text('How to Screenshot'),
+                          ),
+                          FilledButton.tonalIcon(
+                            onPressed: () async {
+                              final imported = await showBillScreenshotImportDialog(
+                                context,
+                                targetLand: _planType == 'spaylater'
+                                    ? controller.spayLaterHub
+                                    : null,
+                                initialProvider: _planType == 'spaylater'
+                                    ? 'spaylater'
+                                    : _selectedPreset == 'GLoan'
+                                        ? 'gloan'
+                                        : 'sloan',
+                                initialTab: 1,
+                              );
+                              if (imported != null && context.mounted) {
+                                context.go('/lands/${imported.id}');
+                              }
+                            },
+                            icon: const Icon(Icons.upload_file_outlined, size: 16),
+                            label: const Text('Scan / Import Bill'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               if (_planType == 'spaylater' && controller.spayLaterHub != null) ...[
                 const SizedBox(height: 12),
                 Container(
@@ -1203,13 +1291,13 @@ class _CreateLandViewState extends State<CreateLandView> {
                 _CaretakerShareRow(
                   caretaker: ct,
                   included: _ownerShares.containsKey(ct.id),
-                  shareAmount: _ownerShares[ct.id] ?? 0,
+                  shareAmount: _ownerShares[ct.id] ?? 0.0,
                   onToggle: () {
                     setState(() {
                       if (_ownerShares.containsKey(ct.id)) {
                         if (!ct.isSelf) _ownerShares.remove(ct.id);
                       } else {
-                        _ownerShares[ct.id] = 0;
+                        _ownerShares[ct.id] = 0.0;
                       }
                     });
                   },
@@ -1295,22 +1383,22 @@ class _CreateLandViewState extends State<CreateLandView> {
           const SizedBox(height: 6),
           TextField(
             controller: _amountController,
-            keyboardType: TextInputType.number,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
             style: LoanOwnerTheme.monoMd(context),
             onChanged: (_) => setState(_onPlanInputChanged),
-            decoration: const InputDecoration(prefixText: '₱ ', hintText: '5000'),
+            decoration: const InputDecoration(prefixText: '₱ ', hintText: '5000.00'),
           ),
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final amt in const [5000, 10000, 15000, 40000, 50000])
+              for (final amt in const [5000.0, 10000.0, 15000.0, 40000.0, 50000.0])
                 OrchardFilterChip(
                   label: formatPeso(amt),
                   selected: _rawAmount == amt,
                   onTap: () => setState(() {
-                    _amountController.text = '$amt';
+                    _amountController.text = formatPesoInput(amt);
                     _onPlanInputChanged();
                   }),
                 ),
@@ -1367,10 +1455,10 @@ class _CreateLandViewState extends State<CreateLandView> {
           const SizedBox(height: 6),
           TextField(
             controller: _amountController,
-            keyboardType: TextInputType.number,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
             style: LoanOwnerTheme.monoMd(context),
             onChanged: (_) => setState(_onPlanInputChanged),
-            decoration: const InputDecoration(prefixText: '₱ ', hintText: '3000'),
+            decoration: const InputDecoration(prefixText: '₱ ', hintText: '3000.00'),
           ),
           const SizedBox(height: 12),
           Row(
@@ -1383,7 +1471,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                     const SizedBox(height: 4),
                     TextField(
                       controller: _shippingController,
-                      keyboardType: TextInputType.number,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       style: LoanOwnerTheme.monoSm(context),
                       onChanged: (_) => setState(_onPlanInputChanged),
                       decoration: const InputDecoration(prefixText: '₱ ', hintText: '0'),
@@ -1400,7 +1488,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                     const SizedBox(height: 4),
                     TextField(
                       controller: _voucherController,
-                      keyboardType: TextInputType.number,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       style: LoanOwnerTheme.monoSm(context),
                       onChanged: (_) => setState(_onPlanInputChanged),
                       decoration: const InputDecoration(prefixText: '-₱ ', hintText: '0'),
@@ -1523,7 +1611,7 @@ class _CreateLandViewState extends State<CreateLandView> {
           const SizedBox(height: 6),
           TextField(
             controller: _amountController,
-            keyboardType: TextInputType.number,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
             style: LoanOwnerTheme.monoMd(context),
             onChanged: (_) => setState(_onPlanInputChanged),
             decoration: const InputDecoration(prefixText: '₱ ', hintText: '15000'),
@@ -1533,12 +1621,12 @@ class _CreateLandViewState extends State<CreateLandView> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final amt in const [5000, 10000, 15000, 40000, 50000])
+              for (final amt in const [5000.0, 10000.0, 15000.0, 40000.0, 50000.0])
                 OrchardFilterChip(
                   label: formatPeso(amt),
                   selected: _rawAmount == amt,
                   onTap: () => setState(() {
-                    _amountController.text = '$amt';
+                    _amountController.text = formatPesoInput(amt);
                     _onPlanInputChanged();
                   }),
                 ),
@@ -1557,7 +1645,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                     const SizedBox(height: 6),
                     TextField(
                       controller: _monthlyController,
-                      keyboardType: TextInputType.number,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       style: LoanOwnerTheme.monoMd(context),
                       onChanged: (_) => setState(() => _monthlyOverride = true),
                       decoration: const InputDecoration(prefixText: '₱ ', hintText: '2500'),
@@ -1727,7 +1815,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                   const SizedBox(height: 6),
                   TextField(
                     controller: _monthlyController,
-                    keyboardType: TextInputType.number,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     style: LoanOwnerTheme.monoMd(context),
                     onChanged: (_) => setState(() {
                       _monthlyOverride = true;
@@ -1990,7 +2078,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                 ],
               ),
               Text(
-                '${_products.length} ${_products.length == 1 ? 'item' : 'items'} · ${formatPeso(_products.fold<int>(0, (s, p) => s + p.amount))}',
+                '${_products.length} ${_products.length == 1 ? 'item' : 'items'} · ${formatPeso(_products.fold<double>(0.0, (s, p) => s + p.amount))}',
                 style: LoanOwnerTheme.monoSm(context, color: cs.primary),
               ),
             ],
@@ -2099,9 +2187,9 @@ class _CreateLandViewState extends State<CreateLandView> {
             );
             final priceField = TextField(
               controller: _productAmountController,
-              keyboardType: TextInputType.number,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
               onSubmitted: (_) => _addProduct(controller),
-              decoration: const InputDecoration(prefixText: '₱ ', hintText: '1500'),
+              decoration: const InputDecoration(prefixText: '₱ ', hintText: '1500.00'),
             );
             final addBtn = OutlinedButton(
               onPressed: () => _addProduct(controller),
@@ -2410,9 +2498,9 @@ class _CaretakerShareRow extends StatefulWidget {
 
   final Caretaker caretaker;
   final bool included;
-  final int shareAmount;
+  final double shareAmount;
   final VoidCallback onToggle;
-  final ValueChanged<int> onShareChanged;
+  final ValueChanged<double> onShareChanged;
 
   @override
   State<_CaretakerShareRow> createState() => _CaretakerShareRowState();
@@ -2424,17 +2512,18 @@ class _CaretakerShareRowState extends State<_CaretakerShareRow> {
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController(text: '${widget.shareAmount}');
+    _controller = TextEditingController(text: formatPesoInput(widget.shareAmount));
   }
 
   @override
   void didUpdateWidget(covariant _CaretakerShareRow oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final currentParsed = int.tryParse(_controller.text.replaceAll(',', '').trim()) ?? 0;
+    final currentParsed = parsePesos(_controller.text);
     if (widget.shareAmount != oldWidget.shareAmount && currentParsed != widget.shareAmount) {
+      final formatted = formatPesoInput(widget.shareAmount);
       _controller.value = TextEditingValue(
-        text: '${widget.shareAmount}',
-        selection: TextSelection.collapsed(offset: '${widget.shareAmount}'.length),
+        text: formatted,
+        selection: TextSelection.collapsed(offset: formatted.length),
       );
     }
   }
@@ -2482,18 +2571,17 @@ class _CaretakerShareRowState extends State<_CaretakerShareRow> {
           ),
           if (widget.included) ...[
             SizedBox(
-              width: 108,
+              width: 112,
               child: TextField(
                 controller: _controller,
-                keyboardType: TextInputType.number,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 style: LoanOwnerTheme.monoSm(context),
                 decoration: const InputDecoration(
                   isDense: true,
                   prefixText: '₱ ',
                   contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                 ),
-                onChanged: (v) =>
-                    widget.onShareChanged(int.tryParse(v.replaceAll(',', '').trim()) ?? 0),
+                onChanged: (v) => widget.onShareChanged(parsePesos(v)),
               ),
             ),
             if (!widget.caretaker.isSelf) ...[

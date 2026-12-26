@@ -34,13 +34,16 @@ void main() {
   /// Creates an authenticated controller populated with one test land + one payment for populated-state screen tests.
   Future<LoanOwnerController> controllerWithOneLand() async {
     final ctrl = LoanOwnerController(startAuthenticated: true);
+    final futureDue = InstallmentCalculator.toIsoDate(
+      DateTime.now().add(const Duration(days: 20)),
+    );
     final land = await ctrl.createLand(
       name: 'My Farm Plot',
       purpose: 'Equipment',
       category: 'my_lands',
       structureType: 'farm',
       totalAmount: 10000,
-      dueDate: '2026-12-28',
+      dueDate: futureDue,
       products: const [LandProduct(id: 'p1', name: 'Solar Pump', amount: 10000)],
       owners: const [],
     );
@@ -352,7 +355,10 @@ void main() {
 
       // Open Add Order dialog on Detail, add a new friend Carlo + Tablet, verify total auto-updates
       await pumpRoute(tester, route: '/lands/${hub.id}', viewport: webSize, controller: ctrl);
-      await tester.tap(find.text('Add Order'));
+      final addOrderBtn = find.text('Add Order');
+      await tester.ensureVisible(addOrderBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(addOrderBtn);
       await tester.pumpAndSettle();
       expect(find.text('Add SPayLater Order'), findsOneWidget);
 
@@ -366,7 +372,7 @@ void main() {
         find.widgetWithText(TextField, 'e.g. Samsung Galaxy Tab, Running Shoes'),
         'Tablet',
       );
-      await tester.enterText(find.widgetWithText(TextField, '12000'), '12000');
+      await tester.enterText(find.widgetWithText(TextField, '1389.08'), '12000');
       await tester.pumpAndSettle();
 
       final addBtn = find.text('Add & Update Total');
@@ -378,6 +384,82 @@ void main() {
       expect(updated.totalAmount, 15000);
       expect(updated.products.length, 2);
       expect(updated.owners.any((o) => o.name == 'Carlo' && o.shareAmount == 12000), isTrue);
+    });
+
+    testWidgets('16. Guided Screenshot Importer, How to Screenshot Guide, and My Bills Schedule', (tester) async {
+      final ctrl = LoanOwnerController(startAuthenticated: true);
+
+      // Open Create Land on mobile -> open "How to Screenshot" guide (verify zero overflow)
+      await pumpRoute(tester, route: '/create', viewport: mobileSize, controller: ctrl);
+      final howToBtn = find.text('How to Screenshot');
+      expect(howToBtn, findsOneWidget);
+      await tester.ensureVisible(howToBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(howToBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('SPayLater & Loan Bill Importer'), findsOneWidget);
+      expect(find.text('1. How to Screenshot'), findsOneWidget);
+      expect(find.text('2. Upload Screenshot'), findsOneWidget);
+      expect(find.text('3. Paste Bill Text'), findsOneWidget);
+
+      // Switch to Paste Bill Text, parse real SPayLater bill text, review, and import
+      await tester.tap(find.text('3. Paste Bill Text'));
+      await tester.pumpAndSettle();
+
+      const pastedBill = '''
+Dec 2026 Bill Details
+Unpaid Amount ₱5,746.99
+Due Date 15 Jan 2027
+05 Dec - 04 Jan
+[2/12] Cash Advance (Converted to SLoans) ₱225.84
+[3/12] Infinix XPAD 30e Series ₱1,389.08
+[6/6] DFRobot Analog Turbidity Sensor Module ₱124.96
+
+My Bills
+Nov Overdue Due Date 15 Dec 2026 ₱6,551.74
+Dec Unpaid Due Date 15 Jan 2027 ₱5,746.99
+''';
+      await tester.enterText(find.byType(TextField).last, pastedBill);
+      await tester.pumpAndSettle();
+
+      final parseBtn = find.text('Parse Bill Text');
+      await tester.ensureVisible(parseBtn);
+      await tester.tap(parseBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Review Scanned Bill'), findsOneWidget);
+      expect(find.text('Import 3 Items & 2 Bills'), findsOneWidget);
+
+      final importBtn = find.text('Import 3 Items & 2 Bills');
+      await tester.ensureVisible(importBtn);
+      await tester.tap(importBtn);
+      await tester.pumpAndSettle();
+
+      // Navigated straight to SPayLater Hub Detail with My Bills populated
+      expect(ctrl.lands.length, 1);
+      final hub = ctrl.lands.first;
+      expect(hub.overdueBillsCount, 1);
+      expect(find.text('My Bills'), findsOneWidget);
+      expect(find.text('Current / Overdue Bills'), findsOneWidget);
+      expect(find.text('₱6,551.74'), findsAtLeastNWidgets(1));
+
+      // Clear import confirmation snackbar, then tap the overdue Nov bill to open Bill Details and pay in 1 tap
+      ScaffoldMessenger.of(tester.element(find.text('My Bills'))).clearSnackBars();
+      await tester.pumpAndSettle();
+      final novBill = find.text('Nov 2026');
+      await tester.ensureVisible(novBill);
+      await tester.pumpAndSettle();
+      await tester.tap(novBill);
+      await tester.pumpAndSettle();
+      expect(find.text('Unpaid Amount'), findsOneWidget);
+      final payNovBtn = find.text('Pay Nov 2026 Bill (₱6,551.74)');
+      expect(payNovBtn, findsOneWidget);
+      await tester.ensureVisible(payNovBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(payNovBtn);
+      await tester.pumpAndSettle();
+      expect(ctrl.findLand(hub.id)!.overdueBillsCount, 0);
     });
   });
 }

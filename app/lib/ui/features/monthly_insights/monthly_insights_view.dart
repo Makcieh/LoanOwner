@@ -221,7 +221,7 @@ class _SixMonthTrendCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final maxTotal = trend.fold<int>(1, (m, p) => p.total > m ? p.total : m);
+    final maxTotal = trend.fold<double>(1.0, (m, p) => p.total > m ? p.total : m);
 
     return OrchardCard(
       padding: const EdgeInsets.all(20),
@@ -291,12 +291,12 @@ class _SixMonthTrendCard extends StatelessWidget {
                                     children: [
                                       if (point.saved > 0)
                                         Expanded(
-                                          flex: point.saved,
+                                          flex: (point.saved * 100).round().clamp(1, 100000000),
                                           child: Container(color: cs.secondary),
                                         ),
                                       if (point.paid > 0)
                                         Expanded(
-                                          flex: point.paid,
+                                          flex: (point.paid * 100).round().clamp(1, 100000000),
                                           child: Container(color: cs.primary),
                                         ),
                                     ],
@@ -352,7 +352,7 @@ class _ContributionByLandCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final maxAmt = contributions.fold<int>(1, (m, c) => c.amount > m ? c.amount : m);
+    final maxAmt = contributions.fold<double>(1.0, (m, c) => c.amount > m ? c.amount : m);
 
     return OrchardCard(
       padding: const EdgeInsets.all(20),

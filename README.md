@@ -13,6 +13,9 @@ LoanOwner/
 ## Official `v0.1.0` Release Highlights
 
 - **Clean Production Start (Zero Sample Data):** New accounts open at World Level 1 (`0 XP`, `0 Lands`, `0 Payments`, `0 Notifications`) with onboarding quests and the World Upgrades catalog ready to unlock as you log real payments.
+- **Exact Centavo Precision (`₱5,746.99`):** Full 2-decimal peso support across loans, SPayLater products, monthly bills, payments, and calendar totals.
+- **SPayLater Hub, `[k/n]` Mid-Term Progress & `My Bills` Schedule:** Track mid-term installments (e.g. `[2/12]` Cash Advance converted to SLoans, `[6/6]` final installment), stepping-down monthly `My Bills` (`Overdue` / `Unpaid` / `Partial` / `Paid`), per-month `Bill Details` breakdown with per-owner subtotals, and 1-tap `Pay This Bill`.
+- **Guided Screenshot & Bill Text Importer:** In-app **How to Screenshot** guide (2-screen scrolling capture tutorial + privacy checklist), optional Gemini vision OCR (`POST /api/scanner/parse-bill`), and instant offline pasted-text parsing for Shopee SPayLater, SLoan, and GCash GLoan.
 - **Optimized Pixel-Art Lands & Anchored Caretakers:** Tightly cropped, halo-cleaned island and caretaker sprites with pixel-art caretakers positioned directly on each isometric land plot.
 - **Stitch Pixel-Art Brand Logo:** Official pixel-art logo applied consistently across Sign In/Sign Up, top bars, navigation rail, web favicon/PWA icons, and Android launcher icons.
 
@@ -40,8 +43,10 @@ Deploy to Cloudflare:
 ```bash
 cd backend
 npx wrangler d1 create loanowner-db
-# Update database_id in wrangler.jsonc, then set your JWT secret:
+# Update database_id in wrangler.jsonc, then set your secrets:
 npx wrangler secret put JWT_SECRET
+# Optional: enable automatic screenshot OCR via Gemini Interactions API (`gemini-helium`):
+npx wrangler secret put GEMINI_API_KEY
 npm run db:migrate:remote
 npm run deploy
 ```

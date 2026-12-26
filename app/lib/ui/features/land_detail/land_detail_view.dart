@@ -8,7 +8,9 @@ import '../../core/theme/loanowner_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/add_product_dialog.dart';
 import '../../core/widgets/app_shell.dart';
+import '../../core/widgets/bill_screenshot_import_dialog.dart';
 import '../../core/widgets/floating_land_island.dart';
+import '../../core/widgets/monthly_bills_section.dart';
 import '../../core/widgets/tactile_components.dart';
 
 class LandDetailView extends StatefulWidget {
@@ -43,14 +45,14 @@ class _LandDetailViewState extends State<LandDetailView> {
     _selectedMethod = land.isSpayLater ? 'ShopeePay' : 'GCash';
     if (!land.isDone) {
       final suggested = land.nextInstallmentDue;
-      _amountController.text = suggested > 0 ? '$suggested' : '';
+      _amountController.text = suggested > 0 ? formatPesoInput(suggested) : '';
     } else {
       _amountController.clear();
     }
   }
 
   Future<void> _submitQuickPayment(LoanOwnerController controller, LandPlot land) async {
-    final amount = int.tryParse(_amountController.text.replaceAll(',', '').trim()) ?? 0;
+    final amount = parsePesos(_amountController.text);
     if (amount <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Enter a payment amount above ₱0.')),
@@ -66,8 +68,8 @@ class _LandDetailViewState extends State<LandDetailView> {
         method: _selectedMethod,
       );
       if (!mounted) return;
-      final applied = math.min(amount, land.remainingAmount);
-      _amountController.text = updated.isDone ? '' : '${updated.nextInstallmentDue}';
+      final applied = roundPesos(math.min(amount, land.remainingAmount));
+      _amountController.text = updated.isDone ? '' : formatPesoInput(updated.nextInstallmentDue);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -259,7 +261,7 @@ class _LandDetailViewState extends State<LandDetailView> {
                     subtitle: Text(ct.roleTitle, style: tt.bodySmall),
                     trailing: FilledButton.tonal(
                       onPressed: () async {
-                        final share = (land.totalAmount / (land.owners.length + 1)).round();
+                        final share = roundPesos(land.totalAmount / (land.owners.length + 1));
                         try {
                           await controller.assignOwnerToLand(land.id, ct, share);
                           if (ctx.mounted) Navigator.pop(ctx);
@@ -362,12 +364,29 @@ class _LandDetailViewState extends State<LandDetailView> {
                                   children: [
                                     _IslandProgressHero(land: land),
                                     const SizedBox(height: 18),
+                                    if (land.isSpayLater || land.hasMonthlyBills) ...[
+                                      MonthlyBillsCard(
+                                        land: land,
+                                        onScanBill: () => showBillScreenshotImportDialog(
+                                          context,
+                                          targetLand: land,
+                                          initialProvider: land.isSpayLater ? 'spaylater' : 'sloan',
+                                        ),
+                                        onAddManualBill: () => showAddMonthlyBillDialog(context, land),
+                                      ),
+                                      const SizedBox(height: 18),
+                                    ],
                                     _ProductsBreakdownCard(
                                       land: land,
                                       ownerFilter: _productOwnerFilter,
                                       onFilterChanged: (id) =>
                                           setState(() => _productOwnerFilter = id),
                                       onAddProduct: () => showAddProductDialog(context, land),
+                                      onScanBill: () => showBillScreenshotImportDialog(
+                                        context,
+                                        targetLand: land,
+                                        initialProvider: land.isSpayLater ? 'spaylater' : 'sloan',
+                                      ),
                                       onDeleteProduct: (p) =>
                                           _confirmDeleteProduct(controller, land, p),
                                     ),
@@ -409,11 +428,28 @@ class _LandDetailViewState extends State<LandDetailView> {
                               const SizedBox(height: 14),
                               _buildInlineLogPaymentCard(context, controller, land),
                               const SizedBox(height: 14),
+                              if (land.isSpayLater || land.hasMonthlyBills) ...[
+                                MonthlyBillsCard(
+                                  land: land,
+                                  onScanBill: () => showBillScreenshotImportDialog(
+                                    context,
+                                    targetLand: land,
+                                    initialProvider: land.isSpayLater ? 'spaylater' : 'sloan',
+                                  ),
+                                  onAddManualBill: () => showAddMonthlyBillDialog(context, land),
+                                ),
+                                const SizedBox(height: 14),
+                              ],
                               _ProductsBreakdownCard(
                                 land: land,
                                 ownerFilter: _productOwnerFilter,
                                 onFilterChanged: (id) => setState(() => _productOwnerFilter = id),
                                 onAddProduct: () => showAddProductDialog(context, land),
+                                onScanBill: () => showBillScreenshotImportDialog(
+                                  context,
+                                  targetLand: land,
+                                  initialProvider: land.isSpayLater ? 'spaylater' : 'sloan',
+                                ),
                                 onDeleteProduct: (p) =>
                                     _confirmDeleteProduct(controller, land, p),
                               ),
@@ -455,7 +491,7 @@ class _LandDetailViewState extends State<LandDetailView> {
   ) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final entered = int.tryParse(_amountController.text.replaceAll(',', '').trim()) ?? 0;
+    final entered = parsePesos(_amountController.text);
 
     return OrchardCard(
       child: Column(
@@ -484,7 +520,7 @@ class _LandDetailViewState extends State<LandDetailView> {
                 child: TextField(
                   controller: _amountController,
                   enabled: !land.isDone,
-                  keyboardType: TextInputType.number,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   style: LoanOwnerTheme.monoMd(context),
                   onChanged: (_) => setState(() {}),
                   decoration: const InputDecoration(prefixText: '₱ '),
@@ -521,9 +557,9 @@ class _LandDetailViewState extends State<LandDetailView> {
                             o.caretakerId,
                         onTap: () => setState(() {
                           _selectedPayerId = o.caretakerId;
-                          final ownerLeft = math.max(0, o.shareAmount - o.paidAmount);
+                          final ownerLeft = roundPesos(math.max(0.0, o.shareAmount - o.paidAmount));
                           if (!o.isSelf && ownerLeft > 0) {
-                            _amountController.text = '$ownerLeft';
+                            _amountController.text = formatPesoInput(ownerLeft);
                           }
                         }),
                       ),
@@ -543,8 +579,8 @@ class _LandDetailViewState extends State<LandDetailView> {
                     label: land.isSavings
                         ? 'Monthly (${formatPeso(land.nextInstallmentDue)})'
                         : '1 Month (${formatPeso(land.nextInstallmentDue)})',
-                    selected: entered == land.nextInstallmentDue,
-                    onTap: () => setState(() => _amountController.text = '${land.nextInstallmentDue}'),
+                    selected: (entered - land.nextInstallmentDue).abs() < 0.01,
+                    onTap: () => setState(() => _amountController.text = formatPesoInput(land.nextInstallmentDue)),
                   ),
                 OrchardFilterChip(
                   label: land.isSavings
@@ -1099,6 +1135,7 @@ class _ProductsBreakdownCard extends StatelessWidget {
     required this.ownerFilter,
     required this.onFilterChanged,
     required this.onAddProduct,
+    required this.onScanBill,
     required this.onDeleteProduct,
   });
 
@@ -1106,6 +1143,7 @@ class _ProductsBreakdownCard extends StatelessWidget {
   final String? ownerFilter;
   final ValueChanged<String?> onFilterChanged;
   final VoidCallback onAddProduct;
+  final VoidCallback onScanBill;
   final ValueChanged<LandProduct> onDeleteProduct;
 
   @override
@@ -1124,8 +1162,8 @@ class _ProductsBreakdownCard extends StatelessWidget {
     final filtered = ownerFilter == null
         ? products
         : products.where((p) => p.caretakerId == ownerFilter).toList();
-    final filteredTotal = filtered.fold<int>(0, (s, p) => s + p.effectiveTotalAmount);
-    final filteredMonthly = filtered.fold<int>(0, (s, p) => s + p.effectiveMonthlyDue);
+    final filteredTotal = roundPesos(filtered.fold<double>(0.0, (s, p) => s + p.effectiveTotalAmount));
+    final filteredMonthly = roundPesos(filtered.fold<double>(0.0, (s, p) => s + p.effectiveMonthlyDue));
 
     return OrchardCard(
       child: Column(
@@ -1148,16 +1186,28 @@ class _ProductsBreakdownCard extends StatelessWidget {
                     ),
                     Text(
                       land.isSpayLater
-                          ? 'Every order & friend\'s item in your SPayLater Hub'
+                          ? 'Every order, Cash Advance & friend\'s item in your SPayLater Hub'
                           : 'Add items or a friend\'s borrow to auto-update the total',
                       style: tt.bodySmall,
                     ),
                   ],
                 ),
-                FilledButton.tonalIcon(
-                  onPressed: onAddProduct,
-                  icon: const Icon(Icons.add_shopping_cart, size: 16),
-                  label: Text(land.isSpayLater ? 'Add Order' : 'Add Item'),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    if (!land.isSavings)
+                      OutlinedButton.icon(
+                        onPressed: onScanBill,
+                        icon: const Icon(Icons.document_scanner_outlined, size: 15),
+                        label: const Text('Scan Bill'),
+                      ),
+                    FilledButton.tonalIcon(
+                      onPressed: onAddProduct,
+                      icon: const Icon(Icons.add_shopping_cart, size: 16),
+                      label: Text(land.isSpayLater ? 'Add Order' : 'Add Item'),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1218,14 +1268,41 @@ class _ProductsBreakdownCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(p.name, style: tt.titleSmall),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (!land.isSavings && p.effectiveTermMonths > 1)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: p.isCashAdvance
+                                      ? cs.tertiaryContainer
+                                      : cs.primaryContainer,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  p.installmentBracketTag,
+                                  style: LoanOwnerTheme.monoSm(
+                                    context,
+                                    color: p.isCashAdvance
+                                        ? cs.onTertiaryContainer
+                                        : cs.onPrimaryContainer,
+                                  ),
+                                ),
+                              ),
+                            Text(p.name, style: tt.titleSmall),
+                          ],
+                        ),
                         Text(
                           [
                             p.caretakerName,
+                            if (p.isCashAdvance) 'Cash Advance',
                             if (p.shopName.isNotEmpty) p.shopName,
                             if (!land.isSavings)
-                              termLabel(p.effectiveTermMonths, isSpayLater: land.isSpayLater),
-                            if (!land.isSavings && p.effectiveTermMonths > 1)
+                              '${p.remainingInstallments} mo${p.remainingInstallments == 1 ? '' : 's'} left',
+                            if (!land.isSavings && p.effectiveMonthlyDue > 0)
                               '${formatPeso(p.effectiveMonthlyDue)}/mo',
                             if (p.isZeroInterest && land.isSpayLater) '0%',
                           ].join(' · '),
@@ -1395,8 +1472,8 @@ class _EditLandDialogState extends State<_EditLandDialog> {
     _nameController = TextEditingController(text: l.name);
     _purposeController = TextEditingController(text: l.purpose);
     _shopController = TextEditingController(text: l.shopName);
-    _totalController = TextEditingController(text: '${l.totalAmount}');
-    _monthlyController = TextEditingController(text: '${l.monthlyDue}');
+    _totalController = TextEditingController(text: formatPesoInput(l.totalAmount));
+    _monthlyController = TextEditingController(text: formatPesoInput(l.monthlyDue));
     _termController = TextEditingController(text: '${l.termMonths}');
     _interestController = TextEditingController(text: '${l.interestRate}');
     _structureType = l.structureType;
@@ -1417,8 +1494,8 @@ class _EditLandDialogState extends State<_EditLandDialog> {
 
   Future<void> _save() async {
     final name = _nameController.text.trim();
-    final total = int.tryParse(_totalController.text.replaceAll(',', '').trim()) ?? 0;
-    final monthly = int.tryParse(_monthlyController.text.replaceAll(',', '').trim()) ?? 0;
+    final total = parsePesos(_totalController.text);
+    final monthly = parsePesos(_monthlyController.text);
     final term = (int.tryParse(_termController.text.trim()) ?? 1).clamp(1, 120);
     final rate = (double.tryParse(_interestController.text.trim()) ?? 0).clamp(0.0, 100.0);
     if (name.isEmpty || total <= 0) {
@@ -1499,7 +1576,7 @@ class _EditLandDialogState extends State<_EditLandDialog> {
                         const SizedBox(height: 4),
                         TextField(
                           controller: _totalController,
-                          keyboardType: TextInputType.number,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         ),
                       ],
                     ),
@@ -1513,7 +1590,7 @@ class _EditLandDialogState extends State<_EditLandDialog> {
                         const SizedBox(height: 4),
                         TextField(
                           controller: _monthlyController,
-                          keyboardType: TextInputType.number,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         ),
                       ],
                     ),

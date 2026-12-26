@@ -36,7 +36,9 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
     _selectedMethod = widget.land.isSpayLater ? 'ShopeePay' : 'GCash';
     _selectedPayerId = widget.land.owners.where((o) => o.isSelf).firstOrNull?.caretakerId;
     final defaultAmt = widget.land.nextInstallmentDue;
-    _amountController = TextEditingController(text: defaultAmt > 0 ? '$defaultAmt' : '');
+    _amountController = TextEditingController(
+      text: defaultAmt > 0 ? formatPesoInput(defaultAmt) : '',
+    );
   }
 
   @override
@@ -45,14 +47,16 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
     super.dispose();
   }
 
-  int get _enteredAmount => int.tryParse(_amountController.text.replaceAll(',', '').trim()) ?? 0;
+  double get _enteredAmount => parsePesos(_amountController.text);
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final controller = LoanOwnerScope.of(context);
-    final projectedPaid = (widget.land.paidAmount + _enteredAmount).clamp(0, widget.land.totalAmount);
+    final projectedPaid = roundPesos(
+      (widget.land.paidAmount + _enteredAmount).clamp(0.0, widget.land.totalAmount),
+    );
     final projectedStage = StageSnapshot.compute(projectedPaid, widget.land.totalAmount);
 
     return Dialog(
@@ -95,12 +99,12 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
               const SizedBox(height: 8),
               TextField(
                 controller: _amountController,
-                keyboardType: TextInputType.number,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 style: LoanOwnerTheme.monoMd(context),
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(
                   prefixText: '₱ ',
-                  hintText: '2400',
+                  hintText: '5746.99',
                 ),
               ),
               const SizedBox(height: 10),
@@ -108,27 +112,36 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  if (widget.land.overdueAmount > 0)
+                    OrchardFilterChip(
+                      label: 'Overdue (${formatPeso(widget.land.overdueAmount)})',
+                      selected: _enteredAmount == widget.land.overdueAmount,
+                      onTap: () => setState(
+                        () => _amountController.text = formatPesoInput(widget.land.overdueAmount),
+                      ),
+                    ),
                   if (widget.land.monthlyDue > 0 &&
                       widget.land.nextInstallmentDue < widget.land.remainingAmount)
                     OrchardFilterChip(
                       label: 'Next Due (${formatPeso(widget.land.nextInstallmentDue)})',
                       selected: _enteredAmount == widget.land.nextInstallmentDue,
                       onTap: () => setState(
-                        () => _amountController.text = '${widget.land.nextInstallmentDue}',
+                        () => _amountController.text =
+                            formatPesoInput(widget.land.nextInstallmentDue),
                       ),
                     ),
-                  for (final preset in [1000, 2500, 5000])
+                  for (final preset in const [1000.0, 2500.0, 5000.0])
                     OrchardFilterChip(
                       label: formatPeso(preset),
                       selected: _enteredAmount == preset,
-                      onTap: () => setState(() => _amountController.text = '$preset'),
+                      onTap: () => setState(() => _amountController.text = formatPesoInput(preset)),
                     ),
                   OrchardFilterChip(
                     label: 'Pay Full Remaining',
                     selected: _enteredAmount == widget.land.remainingAmount &&
                         widget.land.remainingAmount > 0,
                     onTap: () => setState(
-                      () => _amountController.text = '${widget.land.remainingAmount}',
+                      () => _amountController.text = formatPesoInput(widget.land.remainingAmount),
                     ),
                   ),
                 ],
@@ -147,9 +160,9 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                           selected: _selectedPayerId == o.caretakerId,
                           onTap: () => setState(() {
                             _selectedPayerId = o.caretakerId;
-                            final ownerLeft = math.max(0, o.shareAmount - o.paidAmount);
+                            final ownerLeft = roundPesos(math.max(0.0, o.shareAmount - o.paidAmount));
                             if (!o.isSelf && ownerLeft > 0) {
-                              _amountController.text = '$ownerLeft';
+                              _amountController.text = formatPesoInput(ownerLeft);
                             }
                           }),
                         ),

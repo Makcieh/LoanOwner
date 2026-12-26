@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../domain/models/models.dart';
+import '../../ui/core/utils/formatters.dart';
 
 class ApiException implements Exception {
   const ApiException(this.message, {this.statusCode});
@@ -119,22 +120,23 @@ class CloudflareApiClient {
     required String category,
     String planType = 'loan',
     required String structureType,
-    required int totalAmount,
-    int? principalAmount,
+    required double totalAmount,
+    double? principalAmount,
     int termMonths = 1,
-    int? monthlyDue,
+    double? monthlyDue,
     double interestRate = 0,
     double processingFeeRate = 0,
     String processingFeeMode = 'none',
     int? billingDay,
     bool isZeroInterest = false,
-    int shippingFee = 0,
-    int voucherDiscount = 0,
+    double shippingFee = 0,
+    double voucherDiscount = 0,
     String shopName = '',
     double lateFeeRate = 0,
     bool monthlyDueOverride = false,
     required String dueDate,
     required List<LandProduct> products,
+    List<MonthlyBill> bills = const [],
     required List<Map<String, dynamic>> owners,
   }) async {
     final res = await _client.post(
@@ -146,27 +148,103 @@ class CloudflareApiClient {
         'category': category,
         'planType': planType,
         'structureType': structureType,
-        'totalAmount': totalAmount,
-        'principalAmount': principalAmount ?? totalAmount,
+        'totalAmount': roundPesos(totalAmount),
+        'principalAmount': roundPesos(principalAmount ?? totalAmount),
         'termMonths': termMonths,
-        'monthlyDue': ?monthlyDue,
+        if (monthlyDue != null) 'monthlyDue': roundPesos(monthlyDue),
         'interestRate': interestRate,
         'processingFeeRate': processingFeeRate,
         'processingFeeMode': processingFeeMode,
         'billingDay': ?billingDay,
         'isZeroInterest': isZeroInterest,
-        'shippingFee': shippingFee,
-        'voucherDiscount': voucherDiscount,
+        'shippingFee': roundPesos(shippingFee),
+        'voucherDiscount': roundPesos(voucherDiscount),
         'shopName': shopName,
         'lateFeeRate': lateFeeRate,
         'monthlyDueOverride': monthlyDueOverride,
         'dueDate': dueDate,
         'products': products.map((p) => p.toApiJson()).toList(),
+        'bills': bills.map((b) => b.toApiJson()).toList(),
         'owners': owners,
       }),
     );
     final data = _decodeResponse(res);
     return LandPlot.fromJson(data['land'] as Map<String, dynamic>);
+  }
+
+  Future<LandPlot> importScannedBill({
+    String? landId,
+    String? landName,
+    required String provider,
+    required int billingDay,
+    bool replaceExisting = false,
+    required List<LandProduct> items,
+    required List<MonthlyBill> bills,
+  }) async {
+    final res = await _client.post(
+      _uri('/api/lands/import-bill'),
+      headers: _headers(withJson: true),
+      body: jsonEncode({
+        'landId': ?landId,
+        'landName': ?landName,
+        'provider': provider,
+        'billingDay': billingDay,
+        'replaceExisting': replaceExisting,
+        'items': items.map((p) => p.toApiJson()).toList(),
+        'bills': bills.map((b) => b.toApiJson()).toList(),
+      }),
+    );
+    final data = _decodeResponse(res);
+    return LandPlot.fromJson(data['land'] as Map<String, dynamic>);
+  }
+
+  Future<LandPlot> upsertMonthlyBill(String landId, MonthlyBill bill) async {
+    final res = await _client.post(
+      _uri('/api/lands/$landId/bills'),
+      headers: _headers(withJson: true),
+      body: jsonEncode(bill.toApiJson()),
+    );
+    final data = _decodeResponse(res);
+    return LandPlot.fromJson(data['land'] as Map<String, dynamic>);
+  }
+
+  Future<LandPlot> deleteMonthlyBill(String landId, String billId) async {
+    final res = await _client.delete(
+      _uri('/api/lands/$landId/bills/$billId'),
+      headers: _headers(),
+    );
+    final data = _decodeResponse(res);
+    return LandPlot.fromJson(data['land'] as Map<String, dynamic>);
+  }
+
+  Future<bool> fetchScannerVisionConfigured() async {
+    final res = await _client.get(_uri('/api/scanner/status'), headers: _headers());
+    final data = _decodeResponse(res);
+    return data['visionConfigured'] as bool? ?? false;
+  }
+
+  Future<ScannedBillResult> parseBillRemote({
+    String providerHint = 'spaylater',
+    String? rawText,
+    List<({String base64, String mimeType})> images = const [],
+  }) async {
+    final res = await _client.post(
+      _uri('/api/scanner/parse-bill'),
+      headers: _headers(withJson: true),
+      body: jsonEncode({
+        'providerHint': providerHint,
+        if (rawText != null && rawText.trim().isNotEmpty) 'rawText': rawText,
+        if (images.isNotEmpty)
+          'images': images
+              .map((img) => {'base64': img.base64, 'mimeType': img.mimeType})
+              .toList(),
+      }),
+    );
+    final data = _decodeResponse(res);
+    return ScannedBillResult.fromJson(
+      data['result'] as Map<String, dynamic>,
+      source: data['source'] as String? ?? 'gemini-vision',
+    );
   }
 
   Future<LandPlot> updateLand(
@@ -221,9 +299,10 @@ class CloudflareApiClient {
   Future<Map<String, dynamic>> logPayment({
     required String landId,
     String? caretakerId,
-    required int amount,
+    required double amount,
     required String method,
     required String referenceNote,
+    String? billMonth,
   }) async {
     final res = await _client.post(
       _uri('/api/payments'),
@@ -231,9 +310,10 @@ class CloudflareApiClient {
       body: jsonEncode({
         'landId': landId,
         'caretakerId': ?caretakerId,
-        'amount': amount,
+        'amount': roundPesos(amount),
         'method': method,
         'referenceNote': referenceNote,
+        if (billMonth != null && billMonth.isNotEmpty) 'billMonth': billMonth,
       }),
     );
     return _decodeResponse(res);
@@ -304,14 +384,14 @@ class CloudflareApiClient {
   Future<void> assignOwnerToLand({
     required String landId,
     required String caretakerId,
-    required int shareAmount,
+    required double shareAmount,
   }) async {
     final res = await _client.post(
       _uri('/api/lands/$landId/owners'),
       headers: _headers(withJson: true),
       body: jsonEncode({
         'caretakerId': caretakerId,
-        'shareAmount': shareAmount,
+        'shareAmount': roundPesos(shareAmount),
       }),
     );
     _decodeResponse(res);
@@ -366,7 +446,7 @@ class CloudflareApiClient {
     _decodeResponse(res);
   }
 
-  Future<(List<CalendarEvent>, List<UpcomingDueItem>, int)> fetchCalendar({
+  Future<(List<CalendarEvent>, List<UpcomingDueItem>, double)> fetchCalendar({
     int? year,
     int? month,
   }) async {
@@ -386,7 +466,7 @@ class CloudflareApiClient {
         .whereType<Map<String, dynamic>>()
         .map(UpcomingDueItem.fromJson)
         .toList();
-    final dueTotal = (data['dueTotalInMonth'] as num?)?.toInt() ?? 0;
+    final dueTotal = roundPesos((data['dueTotalInMonth'] as num?) ?? 0);
     return (events, upcoming, dueTotal);
   }
 

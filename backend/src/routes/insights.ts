@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { requireAuth } from '../middleware/require_auth';
 import type { AppEnv } from '../types';
+import { roundPesos } from '../utils/gamification';
 import { loadEnrichedLands } from './lands';
 
 export const insightRoutes = new Hono<AppEnv>();
@@ -130,20 +131,23 @@ insightRoutes.get('/', async (c) => {
 
   return c.json({
     periodLabel,
-    paidInMonth: paidInCurrentMonth,
+    paidInMonth: roundPesos(paidInCurrentMonth),
     paidInstallmentsCount,
-    savedInMonth: savedInCurrentMonth,
-    monthlyPace,
+    savedInMonth: roundPesos(savedInCurrentMonth),
+    monthlyPace: roundPesos(monthlyPace),
     paceDeltaPercent,
-    remainingDebt,
+    remainingDebt: roundPesos(remainingDebt),
     projectedDebtFreeLabel,
     trend: trendSlots.map((s) => ({
       monthKey: s.key,
       label: s.label,
-      paid: s.paid,
-      saved: s.saved,
-      total: s.paid + s.saved,
+      paid: roundPesos(s.paid),
+      saved: roundPesos(s.saved),
+      total: roundPesos(s.paid + s.saved),
     })),
-    contributionsByLand,
+    contributionsByLand: contributionsByLand.map((item) => ({
+      ...item,
+      amount: roundPesos(item.amount),
+    })),
   });
 });

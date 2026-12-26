@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/require_auth';
 import type { AppEnv } from '../types';
-import { buildInstallmentSchedule, computeStageInfo } from '../utils/gamification';
+import { buildInstallmentSchedule, computeStageInfo, formatPesoText, roundPesos } from '../utils/gamification';
 import { loadEnrichedLands } from './lands';
 
 const updatePrefsSchema = z.object({
@@ -54,6 +54,41 @@ calendarRoutes.get('/', async (c) => {
   }> = [];
 
   for (const land of activeLoanLands) {
+    if (land.bills && land.bills.length > 0) {
+      for (const bill of land.bills) {
+        if (bill.status !== 'paid' && bill.dueDate.startsWith(monthPrefix)) {
+          const day = Number(bill.dueDate.slice(8, 10));
+          const dueAmt = roundPesos(bill.remainingAmount);
+          if (!Number.isNaN(day) && dueAmt > 0) {
+            dueTotalInMonth = roundPesos(dueTotalInMonth + dueAmt);
+            const prefix = bill.status === 'overdue' ? 'Overdue · ' : '';
+            events.push({
+              day,
+              type: 'due',
+              landId: land.id,
+              landName: land.name,
+              amount: dueAmt,
+              label: `${prefix}${land.name} (${bill.monthLabel}) ${formatPesoText(dueAmt)}`,
+            });
+          }
+        }
+        if (bill.status !== 'paid' && bill.statementDate && bill.statementDate.startsWith(monthPrefix)) {
+          const sDay = Number(bill.statementDate.slice(8, 10));
+          if (!Number.isNaN(sDay) && bill.remainingAmount > 0) {
+            events.push({
+              day: sDay,
+              type: 'statement',
+              landId: land.id,
+              landName: land.name,
+              amount: roundPesos(bill.remainingAmount),
+              label: `${land.name} ${bill.monthLabel} Bill Ready`,
+            });
+          }
+        }
+      }
+      continue;
+    }
+
     const schedule = buildInstallmentSchedule({
       planType: land.planType,
       totalAmount: land.totalAmount,
@@ -66,9 +101,9 @@ calendarRoutes.get('/', async (c) => {
     for (const row of schedule) {
       if (!row.isPaid && row.dueDate.startsWith(monthPrefix)) {
         const day = Number(row.dueDate.slice(8, 10));
-        const dueAmt = Math.max(0, row.amount - row.paidAmount);
+        const dueAmt = roundPesos(Math.max(0, row.amount - row.paidAmount));
         if (!Number.isNaN(day) && dueAmt > 0) {
-          dueTotalInMonth += dueAmt;
+          dueTotalInMonth = roundPesos(dueTotalInMonth + dueAmt);
           const suffix = land.termMonths > 1 ? ` (${row.index}/${land.termMonths})` : '';
           events.push({
             day,
@@ -76,13 +111,13 @@ calendarRoutes.get('/', async (c) => {
             landId: land.id,
             landName: land.name,
             amount: dueAmt,
-            label: `${land.name}${suffix} ₱${dueAmt.toLocaleString('en-US')}`,
+            label: `${land.name}${suffix} ${formatPesoText(dueAmt)}`,
           });
         }
       }
       if (!row.isPaid && row.statementDate && row.statementDate.startsWith(monthPrefix)) {
         const sDay = Number(row.statementDate.slice(8, 10));
-        const dueAmt = Math.max(0, row.amount - row.paidAmount);
+        const dueAmt = roundPesos(Math.max(0, row.amount - row.paidAmount));
         if (!Number.isNaN(sDay) && dueAmt > 0) {
           events.push({
             day: sDay,
@@ -116,13 +151,20 @@ calendarRoutes.get('/', async (c) => {
     .map((l) => {
       const stage = computeStageInfo(l.paidAmount, l.totalAmount);
       const coOwners = l.owners.filter((o) => !o.isSelf).map((o) => o.initials);
+      const nextBill = l.bills?.find((b) => b.status !== 'paid');
       return {
         landId: l.id,
         landName: l.name,
         structureType: l.structureType,
-        dueDate: l.dueDate,
-        dueDateLabel: l.dueDateLabel,
-        amountDue: l.monthlyDue > 0 ? Math.min(l.monthlyDue, l.remainingAmount) : l.remainingAmount,
+        dueDate: nextBill?.dueDate ?? l.dueDate,
+        dueDateLabel: nextBill?.dueDateLabel ?? l.dueDateLabel,
+        amountDue: roundPesos(
+          nextBill
+            ? nextBill.remainingAmount
+            : l.monthlyDue > 0
+              ? Math.min(l.monthlyDue, l.remainingAmount)
+              : l.remainingAmount
+        ),
         stage: stage.stage,
         stageLabel: stage.label,
         sharedWithInitials: coOwners,

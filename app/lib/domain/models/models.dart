@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import '../../ui/core/utils/formatters.dart';
 import 'installment_plan.dart';
 
 export 'installment_plan.dart';
@@ -16,19 +17,19 @@ class StageSnapshot {
   final int percent;
   final int level;
 
-  static StageSnapshot compute(int paidAmount, int totalAmount) {
-    final safeTotal = totalAmount <= 0 ? 1 : totalAmount;
-    final clampedPaid = paidAmount.clamp(0, safeTotal);
+  static StageSnapshot compute(num paidAmount, num totalAmount) {
+    final safeTotal = totalAmount <= 0 ? 1.0 : totalAmount.toDouble();
+    final clampedPaid = paidAmount.toDouble().clamp(0.0, safeTotal);
     final percent = ((clampedPaid / safeTotal) * 100).round().clamp(0, 100);
     final int stage;
     final String label;
-    if (percent >= 100) {
+    if (percent >= 100 || roundPesos(safeTotal - clampedPaid) <= 0.009) {
       stage = 4;
       label = 'Done';
     } else if (percent >= 50) {
       stage = 3;
       label = 'Growing';
-    } else if (percent >= 1) {
+    } else if (percent >= 1 || clampedPaid > 0) {
       stage = 2;
       label = 'Developing';
     } else {
@@ -36,7 +37,7 @@ class StageSnapshot {
       label = 'Poor';
     }
     final level = ((percent ~/ 14) + 1).clamp(1, 8);
-    return StageSnapshot(stage: stage, label: label, percent: percent, level: level);
+    return StageSnapshot(stage: stage, label: label, percent: stage == 4 ? 100 : percent, level: level);
   }
 }
 
@@ -151,7 +152,7 @@ class NextMilestoneDue {
   final String landName;
   final String dueDate;
   final String dueDateLabel;
-  final int amountDue;
+  final double amountDue;
 
   factory NextMilestoneDue.fromJson(Map<String, dynamic> json) {
     return NextMilestoneDue(
@@ -159,7 +160,7 @@ class NextMilestoneDue {
       landName: json['landName'] as String? ?? '',
       dueDate: json['dueDate'] as String? ?? '',
       dueDateLabel: json['dueDateLabel'] as String? ?? '',
-      amountDue: (json['amountDue'] as num?)?.toInt() ?? 0,
+      amountDue: roundPesos((json['amountDue'] as num?) ?? 0),
     );
   }
 }
@@ -176,10 +177,10 @@ class PortfolioSummary {
     this.nextMilestoneDue,
   });
 
-  final int activeLoanBalance;
+  final double activeLoanBalance;
   final int activeLoanCount;
-  final int savingsTotal;
-  final int savingsGoal;
+  final double savingsTotal;
+  final double savingsGoal;
   final int savingsPercent;
   final int overallPayoffPercent;
   final int totalLands;
@@ -187,10 +188,10 @@ class PortfolioSummary {
 
   factory PortfolioSummary.fromJson(Map<String, dynamic> json) {
     return PortfolioSummary(
-      activeLoanBalance: (json['activeLoanBalance'] as num?)?.toInt() ?? 0,
+      activeLoanBalance: roundPesos((json['activeLoanBalance'] as num?) ?? 0),
       activeLoanCount: (json['activeLoanCount'] as num?)?.toInt() ?? 0,
-      savingsTotal: (json['savingsTotal'] as num?)?.toInt() ?? 0,
-      savingsGoal: (json['savingsGoal'] as num?)?.toInt() ?? 0,
+      savingsTotal: roundPesos((json['savingsTotal'] as num?) ?? 0),
+      savingsGoal: roundPesos((json['savingsGoal'] as num?) ?? 0),
       savingsPercent: (json['savingsPercent'] as num?)?.toInt() ?? 0,
       overallPayoffPercent: (json['overallPayoffPercent'] as num?)?.toInt() ?? 0,
       totalLands: (json['totalLands'] as num?)?.toInt() ?? 0,
@@ -212,6 +213,8 @@ class LandProduct {
     this.caretakerAvatarKey = 'farmer',
     this.caretakerColorTone = 'primary',
     this.termMonths = 1,
+    this.paidInstallments = 0,
+    this.itemType = 'product',
     this.interestRate = 0,
     this.processingFeeRate = 0,
     this.isZeroInterest = false,
@@ -226,48 +229,57 @@ class LandProduct {
 
   final String id;
   final String name;
-  final int amount;
+  final double amount;
   final String? caretakerId;
   final String caretakerName;
   final String caretakerInitials;
   final String caretakerAvatarKey;
   final String caretakerColorTone;
   final int termMonths;
+  final int paidInstallments;
+  final String itemType; // product | cash_advance
   final double interestRate;
   final double processingFeeRate;
   final bool isZeroInterest;
-  final int monthlyDue;
-  final int totalAmount;
+  final double monthlyDue;
+  final double totalAmount;
   final String shopName;
-  final int shippingFee;
-  final int voucherDiscount;
+  final double shippingFee;
+  final double voucherDiscount;
   final String dueDate;
   final String createdAt;
 
-  int get effectiveTotalAmount => totalAmount > 0 ? totalAmount : amount;
+  double get effectiveTotalAmount => totalAmount > 0 ? roundPesos(totalAmount) : roundPesos(amount);
   int get effectiveTermMonths => termMonths.clamp(1, 120);
-  int get effectiveMonthlyDue => monthlyDue > 0
-      ? monthlyDue
-      : (effectiveTotalAmount > 0 ? (effectiveTotalAmount / effectiveTermMonths).ceil() : 0);
+  int get effectivePaidInstallments => paidInstallments.clamp(0, effectiveTermMonths - 1);
+  int get currentInstallment => effectivePaidInstallments + 1;
+  int get remainingInstallments => math.max(1, effectiveTermMonths - effectivePaidInstallments);
+  String get installmentBracketTag => '[$currentInstallment/$effectiveTermMonths]';
+  bool get isCashAdvance => itemType == 'cash_advance';
+  double get effectiveMonthlyDue => monthlyDue > 0
+      ? roundPesos(monthlyDue)
+      : (effectiveTotalAmount > 0 ? roundPesos(effectiveTotalAmount / remainingInstallments) : 0.0);
 
   LandProduct copyWith({
     String? id,
     String? name,
-    int? amount,
+    double? amount,
     String? caretakerId,
     String? caretakerName,
     String? caretakerInitials,
     String? caretakerAvatarKey,
     String? caretakerColorTone,
     int? termMonths,
+    int? paidInstallments,
+    String? itemType,
     double? interestRate,
     double? processingFeeRate,
     bool? isZeroInterest,
-    int? monthlyDue,
-    int? totalAmount,
+    double? monthlyDue,
+    double? totalAmount,
     String? shopName,
-    int? shippingFee,
-    int? voucherDiscount,
+    double? shippingFee,
+    double? voucherDiscount,
     String? dueDate,
     String? createdAt,
   }) {
@@ -281,6 +293,8 @@ class LandProduct {
       caretakerAvatarKey: caretakerAvatarKey ?? this.caretakerAvatarKey,
       caretakerColorTone: caretakerColorTone ?? this.caretakerColorTone,
       termMonths: termMonths ?? this.termMonths,
+      paidInstallments: paidInstallments ?? this.paidInstallments,
+      itemType: itemType ?? this.itemType,
       interestRate: interestRate ?? this.interestRate,
       processingFeeRate: processingFeeRate ?? this.processingFeeRate,
       isZeroInterest: isZeroInterest ?? this.isZeroInterest,
@@ -295,12 +309,15 @@ class LandProduct {
   }
 
   factory LandProduct.fromJson(Map<String, dynamic> json) {
-    final amount = (json['amount'] as num?)?.toInt() ?? 0;
-    final total = (json['totalAmount'] as num?)?.toInt() ?? 0;
+    final amount = roundPesos((json['amount'] as num?) ?? 0);
+    final total = roundPesos((json['totalAmount'] as num?) ?? 0);
     final term = ((json['termMonths'] as num?)?.toInt() ?? 1).clamp(1, 120);
+    final paidInst = ((json['paidInstallments'] as num?)?.toInt() ?? 0).clamp(0, term - 1);
+    final remTerms = math.max(1, term - paidInst);
     final effectiveTotal = total > 0 ? total : amount;
-    final monthly = (json['monthlyDue'] as num?)?.toInt() ??
-        (effectiveTotal > 0 ? (effectiveTotal / term).ceil() : 0);
+    final monthly = json['monthlyDue'] != null
+        ? roundPesos((json['monthlyDue'] as num))
+        : (effectiveTotal > 0 ? roundPesos(effectiveTotal / remTerms) : 0.0);
     return LandProduct(
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? '',
@@ -311,14 +328,16 @@ class LandProduct {
       caretakerAvatarKey: json['caretakerAvatarKey'] as String? ?? 'farmer',
       caretakerColorTone: json['caretakerColorTone'] as String? ?? 'primary',
       termMonths: term,
+      paidInstallments: paidInst,
+      itemType: json['itemType'] as String? ?? 'product',
       interestRate: (json['interestRate'] as num?)?.toDouble() ?? 0,
       processingFeeRate: (json['processingFeeRate'] as num?)?.toDouble() ?? 0,
       isZeroInterest: json['isZeroInterest'] as bool? ?? false,
       monthlyDue: monthly,
       totalAmount: effectiveTotal,
       shopName: json['shopName'] as String? ?? '',
-      shippingFee: (json['shippingFee'] as num?)?.toInt() ?? 0,
-      voucherDiscount: (json['voucherDiscount'] as num?)?.toInt() ?? 0,
+      shippingFee: roundPesos((json['shippingFee'] as num?) ?? 0),
+      voucherDiscount: roundPesos((json['voucherDiscount'] as num?) ?? 0),
       dueDate: json['dueDate'] as String? ?? '',
       createdAt: json['createdAt'] as String? ?? '',
     );
@@ -326,17 +345,19 @@ class LandProduct {
 
   Map<String, dynamic> toApiJson() => {
         'name': name,
-        'amount': amount,
+        'amount': roundPesos(amount),
         if (caretakerId != null && caretakerId!.isNotEmpty) 'caretakerId': caretakerId,
         'termMonths': effectiveTermMonths,
+        'paidInstallments': effectivePaidInstallments,
+        'itemType': itemType,
         'interestRate': interestRate,
         'processingFeeRate': processingFeeRate,
         'isZeroInterest': isZeroInterest,
         'monthlyDue': effectiveMonthlyDue,
         'totalAmount': effectiveTotalAmount,
         'shopName': shopName,
-        'shippingFee': shippingFee,
-        'voucherDiscount': voucherDiscount,
+        'shippingFee': roundPesos(shippingFee),
+        'voucherDiscount': roundPesos(voucherDiscount),
         if (dueDate.isNotEmpty) 'dueDate': dueDate,
       };
 
@@ -350,6 +371,8 @@ class LandProduct {
         'caretakerAvatarKey': caretakerAvatarKey,
         'caretakerColorTone': caretakerColorTone,
         'termMonths': effectiveTermMonths,
+        'paidInstallments': effectivePaidInstallments,
+        'itemType': itemType,
         'interestRate': interestRate,
         'processingFeeRate': processingFeeRate,
         'isZeroInterest': isZeroInterest,
@@ -385,8 +408,8 @@ class LandOwnerShare {
   final String avatarKey;
   final String colorTone;
   final bool isSelf;
-  final int shareAmount;
-  final int paidAmount;
+  final double shareAmount;
+  final double paidAmount;
 
   int get progressPercent =>
       shareAmount > 0 ? ((paidAmount / shareAmount) * 100).round().clamp(0, 100) : 0;
@@ -397,8 +420,8 @@ class LandOwnerShare {
     String? roleLabel,
     String? avatarKey,
     String? colorTone,
-    int? shareAmount,
-    int? paidAmount,
+    double? shareAmount,
+    double? paidAmount,
   }) {
     return LandOwnerShare(
       id: id,
@@ -437,8 +460,8 @@ class LandOwnerShare {
       avatarKey: json['avatarKey'] as String? ?? 'farmer',
       colorTone: json['colorTone'] as String? ?? 'secondary',
       isSelf: json['isSelf'] as bool? ?? false,
-      shareAmount: (json['shareAmount'] as num?)?.toInt() ?? 0,
-      paidAmount: (json['paidAmount'] as num?)?.toInt() ?? 0,
+      shareAmount: roundPesos((json['shareAmount'] as num?) ?? 0),
+      paidAmount: roundPesos((json['paidAmount'] as num?) ?? 0),
     );
   }
 }
@@ -476,8 +499,11 @@ class LandPlot {
     required this.stageLabel,
     required this.progressPercent,
     required this.level,
+    this.overdueBillsCount = 0,
+    this.overdueAmount = 0,
     required this.owners,
     required this.products,
+    this.bills = const [],
   });
 
   final String id;
@@ -485,20 +511,20 @@ class LandPlot {
   final String purpose;
   final String category; // my_lands | shared | savings
   final String planType; // loan | spaylater | savings
-  final String structureType; // farm | house | hotel | orchard
-  final int totalAmount;
-  final int principalAmount;
-  final int paidAmount;
-  final int remainingAmount;
+  final String structureType; // farm | house | hotel | orchard | spaylater
+  final double totalAmount;
+  final double principalAmount;
+  final double paidAmount;
+  final double remainingAmount;
   final int termMonths;
   final int paidInstallments;
-  final int monthlyDue;
+  final double monthlyDue;
   final double interestRate;
   final double processingFeeRate;
   final String processingFeeMode; // none | added | deducted
   final int billingDay;
-  final int shippingFee;
-  final int voucherDiscount;
+  final double shippingFee;
+  final double voucherDiscount;
   final String shopName;
   final double lateFeeRate;
   final bool isZeroInterest;
@@ -511,28 +537,37 @@ class LandPlot {
   final String stageLabel;
   final int progressPercent;
   final int level;
+  final int overdueBillsCount;
+  final double overdueAmount;
   final List<LandOwnerShare> owners;
   final List<LandProduct> products;
+  final List<MonthlyBill> bills;
 
   bool get isSavings => planType == 'savings' || category == 'savings';
   bool get isSpayLater => planType == 'spaylater';
   bool get isLoan => !isSavings && !isSpayLater;
-  bool get isDone => progressPercent >= 100 || remainingAmount <= 0;
+  bool get isDone => progressPercent >= 100 || remainingAmount <= 0.009;
+  bool get hasMonthlyBills => bills.isNotEmpty;
 
-  int get effectivePrincipal => principalAmount > 0 ? principalAmount : totalAmount;
+  double get effectivePrincipal => principalAmount > 0 ? roundPesos(principalAmount) : roundPesos(totalAmount);
   String get effectiveFirstDueDate => firstDueDate.isNotEmpty ? firstDueDate : dueDate;
-  int get nextInstallmentDue =>
-      monthlyDue > 0 ? math.min(monthlyDue, remainingAmount) : remainingAmount;
-  int get processingFeeAmount => processingFeeMode == 'none'
-      ? 0
-      : (effectivePrincipal * (processingFeeRate / 100.0)).round();
-  int get addedFeeAmount => processingFeeMode == 'added' ? processingFeeAmount : 0;
-  int get netDisbursed => isLoan && processingFeeMode == 'deducted'
-      ? math.max(0, effectivePrincipal - processingFeeAmount)
+  double get nextInstallmentDue {
+    final nextBill = bills.where((b) => !b.isPaid).firstOrNull;
+    if (nextBill != null && nextBill.remainingAmount > 0) {
+      return roundPesos(math.min(nextBill.remainingAmount, remainingAmount));
+    }
+    return monthlyDue > 0 ? roundPesos(math.min(monthlyDue, remainingAmount)) : roundPesos(remainingAmount);
+  }
+  double get processingFeeAmount => processingFeeMode == 'none'
+      ? 0.0
+      : roundPesos(effectivePrincipal * (processingFeeRate / 100.0));
+  double get addedFeeAmount => processingFeeMode == 'added' ? processingFeeAmount : 0.0;
+  double get netDisbursed => isLoan && processingFeeMode == 'deducted'
+      ? roundPesos(math.max(0.0, effectivePrincipal - processingFeeAmount))
       : effectivePrincipal;
-  int get totalInterestAmount => isSavings
-      ? 0
-      : math.max(0, totalAmount - effectivePrincipal - addedFeeAmount);
+  double get totalInterestAmount => isSavings
+      ? 0.0
+      : roundPesos(math.max(0.0, totalAmount - effectivePrincipal - addedFeeAmount));
 
   List<InstallmentScheduleEntry> get schedule => InstallmentCalculator.buildSchedule(
         planType: planType,
@@ -544,7 +579,8 @@ class LandPlot {
         billingDay: billingDay,
       );
 
-  int get computedPaidInstallments => schedule.where((r) => r.isPaid).length;
+  int get computedPaidInstallments =>
+      bills.isNotEmpty ? bills.where((b) => b.isPaid).length : schedule.where((r) => r.isPaid).length;
 
   String? get computedStatementDate {
     if (!isSpayLater) return null;
@@ -561,18 +597,18 @@ class LandPlot {
     String? category,
     String? planType,
     String? structureType,
-    int? paidAmount,
-    int? totalAmount,
-    int? principalAmount,
+    double? paidAmount,
+    double? totalAmount,
+    double? principalAmount,
     int? termMonths,
-    int? monthlyDue,
+    double? monthlyDue,
     double? interestRate,
     double? processingFeeRate,
     String? processingFeeMode,
     int? billingDay,
     bool? isZeroInterest,
-    int? shippingFee,
-    int? voucherDiscount,
+    double? shippingFee,
+    double? voucherDiscount,
     String? shopName,
     double? lateFeeRate,
     bool? monthlyDueOverride,
@@ -582,27 +618,32 @@ class LandPlot {
     String? statementDate,
     List<LandOwnerShare>? owners,
     List<LandProduct>? products,
+    List<MonthlyBill>? bills,
   }) {
-    final nextTotal = math.max(1, totalAmount ?? this.totalAmount);
-    final nextPaid = (paidAmount ?? this.paidAmount).clamp(0, nextTotal);
+    final nextTotal = roundPesos(math.max(0.01, totalAmount ?? this.totalAmount));
+    final nextPaid = roundPesos((paidAmount ?? this.paidAmount).clamp(0.0, nextTotal));
     final nextPlanType = planType ?? this.planType;
     final nextCategory = category ?? this.category;
     final nextIsSavings = nextPlanType == 'savings' || nextCategory == 'savings';
     final nextTerm = (termMonths ?? this.termMonths).clamp(1, 120);
-    final nextMonthly = monthlyDue ?? this.monthlyDue;
+    final nextMonthly = roundPesos(monthlyDue ?? this.monthlyDue);
     final nextDue = dueDate ?? this.dueDate;
     final nextFirstDue = firstDueDate ?? (this.firstDueDate.isNotEmpty ? this.firstDueDate : nextDue);
     final nextBillingDay = (billingDay ?? this.billingDay).clamp(1, 31);
+    final nextBills = bills ?? this.bills;
     final stageInfo = StageSnapshot.compute(nextPaid, nextTotal);
-    final paidInst = InstallmentCalculator.buildSchedule(
-      planType: nextPlanType,
-      totalAmount: nextTotal,
-      paidAmount: nextPaid,
-      monthlyDue: nextMonthly,
-      termMonths: nextTerm,
-      firstDueDate: nextFirstDue,
-      billingDay: nextBillingDay,
-    ).where((r) => r.isPaid).length;
+    final paidInst = nextBills.isNotEmpty
+        ? nextBills.where((b) => b.isPaid).length
+        : InstallmentCalculator.buildSchedule(
+            planType: nextPlanType,
+            totalAmount: nextTotal,
+            paidAmount: nextPaid,
+            monthlyDue: nextMonthly,
+            termMonths: nextTerm,
+            firstDueDate: nextFirstDue,
+            billingDay: nextBillingDay,
+          ).where((r) => r.isPaid).length;
+    final overdueList = nextBills.where((b) => b.isOverdue).toList();
     final resolvedDueLabel = dueDateLabel ??
         (nextIsSavings && stageInfo.percent >= 100 ? 'Goal' : this.dueDateLabel);
     final resolvedStmt = nextPlanType == 'spaylater'
@@ -623,9 +664,9 @@ class LandPlot {
       planType: nextPlanType,
       structureType: structureType ?? this.structureType,
       totalAmount: nextTotal,
-      principalAmount: principalAmount ?? this.principalAmount,
+      principalAmount: roundPesos(principalAmount ?? this.principalAmount),
       paidAmount: nextPaid,
-      remainingAmount: math.max(0, nextTotal - nextPaid),
+      remainingAmount: roundPesos(math.max(0.0, nextTotal - nextPaid)),
       termMonths: nextTerm,
       paidInstallments: paidInst,
       monthlyDue: nextMonthly,
@@ -634,8 +675,8 @@ class LandPlot {
       processingFeeMode: processingFeeMode ?? this.processingFeeMode,
       billingDay: nextBillingDay,
       isZeroInterest: isZeroInterest ?? this.isZeroInterest,
-      shippingFee: shippingFee ?? this.shippingFee,
-      voucherDiscount: voucherDiscount ?? this.voucherDiscount,
+      shippingFee: roundPesos(shippingFee ?? this.shippingFee),
+      voucherDiscount: roundPesos(voucherDiscount ?? this.voucherDiscount),
       shopName: shopName ?? this.shopName,
       lateFeeRate: lateFeeRate ?? this.lateFeeRate,
       monthlyDueOverride: monthlyDueOverride ?? this.monthlyDueOverride,
@@ -647,8 +688,11 @@ class LandPlot {
       stageLabel: stageInfo.label,
       progressPercent: stageInfo.percent,
       level: stageInfo.level,
+      overdueBillsCount: overdueList.length,
+      overdueAmount: roundPesos(overdueList.fold<double>(0.0, (s, b) => s + b.remainingAmount)),
       owners: owners ?? this.owners,
       products: products ?? this.products,
+      bills: nextBills,
     );
   }
 
@@ -684,13 +728,16 @@ class LandPlot {
         'stageLabel': stageLabel,
         'progressPercent': progressPercent,
         'level': level,
+        'overdueBillsCount': overdueBillsCount,
+        'overdueAmount': overdueAmount,
         'owners': owners.map((o) => o.toJson()).toList(),
         'products': products.map((p) => p.toJson()).toList(),
+        'bills': bills.map((b) => b.toJson()).toList(),
       };
 
   factory LandPlot.fromJson(Map<String, dynamic> json) {
-    final total = math.max(1, (json['totalAmount'] as num?)?.toInt() ?? 1);
-    final paid = (json['paidAmount'] as num?)?.toInt() ?? 0;
+    final total = roundPesos(math.max(0.01, (json['totalAmount'] as num?) ?? 1));
+    final paid = roundPesos((json['paidAmount'] as num?) ?? 0);
     final category = json['category'] as String? ?? 'my_lands';
     final planType = json['planType'] as String? ??
         (category == 'savings' ? 'savings' : 'loan');
@@ -700,6 +747,11 @@ class LandPlot {
         : dueDate;
     final parsedDay = InstallmentCalculator.parseDate(firstDueDate).day;
     final computed = StageSnapshot.compute(paid, total);
+    final bills = (json['bills'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(MonthlyBill.fromJson)
+        .toList();
+    final overdueList = bills.where((b) => b.isOverdue).toList();
     return LandPlot(
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? '',
@@ -708,19 +760,19 @@ class LandPlot {
       planType: planType,
       structureType: planType == 'spaylater' ? 'spaylater' : (json['structureType'] as String? ?? 'farm'),
       totalAmount: total,
-      principalAmount: (json['principalAmount'] as num?)?.toInt() ?? total,
+      principalAmount: roundPesos((json['principalAmount'] as num?) ?? total),
       paidAmount: paid,
-      remainingAmount: (json['remainingAmount'] as num?)?.toInt() ?? math.max(0, total - paid),
+      remainingAmount: roundPesos((json['remainingAmount'] as num?) ?? math.max(0.0, total - paid)),
       termMonths: ((json['termMonths'] as num?)?.toInt() ?? 1).clamp(1, 120),
       paidInstallments: (json['paidInstallments'] as num?)?.toInt() ?? 0,
-      monthlyDue: (json['monthlyDue'] as num?)?.toInt() ?? 0,
+      monthlyDue: roundPesos((json['monthlyDue'] as num?) ?? 0),
       interestRate: (json['interestRate'] as num?)?.toDouble() ?? 0,
       processingFeeRate: (json['processingFeeRate'] as num?)?.toDouble() ?? 0,
       processingFeeMode: json['processingFeeMode'] as String? ?? 'none',
       billingDay: ((json['billingDay'] as num?)?.toInt() ?? parsedDay).clamp(1, 31),
       isZeroInterest: json['isZeroInterest'] as bool? ?? false,
-      shippingFee: (json['shippingFee'] as num?)?.toInt() ?? 0,
-      voucherDiscount: (json['voucherDiscount'] as num?)?.toInt() ?? 0,
+      shippingFee: roundPesos((json['shippingFee'] as num?) ?? 0),
+      voucherDiscount: roundPesos((json['voucherDiscount'] as num?) ?? 0),
       shopName: json['shopName'] as String? ?? '',
       lateFeeRate: (json['lateFeeRate'] as num?)?.toDouble() ?? 0,
       monthlyDueOverride: json['monthlyDueOverride'] as bool? ?? false,
@@ -732,6 +784,11 @@ class LandPlot {
       stageLabel: json['stageLabel'] as String? ?? computed.label,
       progressPercent: (json['progressPercent'] as num?)?.toInt() ?? computed.percent,
       level: (json['level'] as num?)?.toInt() ?? computed.level,
+      overdueBillsCount: (json['overdueBillsCount'] as num?)?.toInt() ?? overdueList.length,
+      overdueAmount: roundPesos(
+        (json['overdueAmount'] as num?) ??
+            overdueList.fold<double>(0.0, (s, b) => s + b.remainingAmount),
+      ),
       owners: (json['owners'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(LandOwnerShare.fromJson)
@@ -740,6 +797,7 @@ class LandPlot {
           .whereType<Map<String, dynamic>>()
           .map(LandProduct.fromJson)
           .toList(),
+      bills: bills,
     );
   }
 }
@@ -768,7 +826,7 @@ class PaymentRecord {
   final String caretakerName;
   final String caretakerInitials;
   final bool isSelf;
-  final int amount;
+  final double amount;
   final String method;
   final String referenceNote;
   final int xpEarned;
@@ -800,7 +858,7 @@ class PaymentRecord {
       caretakerName: json['caretakerName'] as String? ?? 'You',
       caretakerInitials: json['caretakerInitials'] as String? ?? 'YN',
       isSelf: json['isSelf'] as bool? ?? false,
-      amount: (json['amount'] as num?)?.toInt() ?? 0,
+      amount: roundPesos((json['amount'] as num?) ?? 0),
       method: json['method'] as String? ?? 'GCash',
       referenceNote: json['referenceNote'] as String? ?? '',
       xpEarned: (json['xpEarned'] as num?)?.toInt() ?? 0,
@@ -841,8 +899,8 @@ class Caretaker {
   final String? primaryLandId;
   final String? primaryLandName;
   final String? primaryLandCategory;
-  final int totalShare;
-  final int totalPaid;
+  final double totalShare;
+  final double totalPaid;
   final int progressPercent;
 
   Caretaker copyWith({
@@ -904,8 +962,8 @@ class Caretaker {
       primaryLandId: json['primaryLandId'] as String?,
       primaryLandName: json['primaryLandName'] as String?,
       primaryLandCategory: json['primaryLandCategory'] as String?,
-      totalShare: (json['totalShare'] as num?)?.toInt() ?? 0,
-      totalPaid: (json['totalPaid'] as num?)?.toInt() ?? 0,
+      totalShare: roundPesos((json['totalShare'] as num?) ?? 0),
+      totalPaid: roundPesos((json['totalPaid'] as num?) ?? 0),
       progressPercent: (json['progressPercent'] as num?)?.toInt() ?? 0,
     );
   }
@@ -925,20 +983,20 @@ class CaretakersSummary {
   final int activeCaretakers;
   final int sharedLandsCount;
   final int soloLandsCount;
-  final int yourSharePaid;
-  final int yourShareTotal;
-  final int coOwnersPaid;
-  final int coOwnersTotal;
+  final double yourSharePaid;
+  final double yourShareTotal;
+  final double coOwnersPaid;
+  final double coOwnersTotal;
 
   factory CaretakersSummary.fromJson(Map<String, dynamic> json) {
     return CaretakersSummary(
       activeCaretakers: (json['activeCaretakers'] as num?)?.toInt() ?? 0,
       sharedLandsCount: (json['sharedLandsCount'] as num?)?.toInt() ?? 0,
       soloLandsCount: (json['soloLandsCount'] as num?)?.toInt() ?? 0,
-      yourSharePaid: (json['yourSharePaid'] as num?)?.toInt() ?? 0,
-      yourShareTotal: (json['yourShareTotal'] as num?)?.toInt() ?? 0,
-      coOwnersPaid: (json['coOwnersPaid'] as num?)?.toInt() ?? 0,
-      coOwnersTotal: (json['coOwnersTotal'] as num?)?.toInt() ?? 0,
+      yourSharePaid: roundPesos((json['yourSharePaid'] as num?) ?? 0),
+      yourShareTotal: roundPesos((json['yourShareTotal'] as num?) ?? 0),
+      coOwnersPaid: roundPesos((json['coOwnersPaid'] as num?) ?? 0),
+      coOwnersTotal: roundPesos((json['coOwnersTotal'] as num?) ?? 0),
     );
   }
 }
@@ -1118,7 +1176,7 @@ class CalendarEvent {
   final String type; // due | paid | statement
   final String landId;
   final String landName;
-  final int amount;
+  final double amount;
   final String label;
 
   factory CalendarEvent.fromJson(Map<String, dynamic> json) {
@@ -1127,7 +1185,7 @@ class CalendarEvent {
       type: json['type'] as String? ?? 'due',
       landId: json['landId'] as String? ?? '',
       landName: json['landName'] as String? ?? '',
-      amount: (json['amount'] as num?)?.toInt() ?? 0,
+      amount: roundPesos((json['amount'] as num?) ?? 0),
       label: json['label'] as String? ?? '',
     );
   }
@@ -1151,7 +1209,7 @@ class UpcomingDueItem {
   final String structureType;
   final String dueDate;
   final String dueDateLabel;
-  final int amountDue;
+  final double amountDue;
   final int stage;
   final String stageLabel;
   final List<String> sharedWithInitials;
@@ -1163,7 +1221,7 @@ class UpcomingDueItem {
       structureType: json['structureType'] as String? ?? 'farm',
       dueDate: json['dueDate'] as String? ?? '',
       dueDateLabel: json['dueDateLabel'] as String? ?? '',
-      amountDue: (json['amountDue'] as num?)?.toInt() ?? 0,
+      amountDue: roundPesos((json['amountDue'] as num?) ?? 0),
       stage: (json['stage'] as num?)?.toInt() ?? 1,
       stageLabel: json['stageLabel'] as String? ?? 'Poor',
       sharedWithInitials: (json['sharedWithInitials'] as List<dynamic>? ?? const [])
@@ -1183,17 +1241,17 @@ class MonthlyTrendPoint {
 
   final String monthKey;
   final String label;
-  final int paid;
-  final int saved;
+  final double paid;
+  final double saved;
 
-  int get total => paid + saved;
+  double get total => roundPesos(paid + saved);
 
   factory MonthlyTrendPoint.fromJson(Map<String, dynamic> json) {
     return MonthlyTrendPoint(
       monthKey: json['monthKey'] as String? ?? '',
       label: json['label'] as String? ?? '',
-      paid: (json['paid'] as num?)?.toInt() ?? 0,
-      saved: (json['saved'] as num?)?.toInt() ?? 0,
+      paid: roundPesos((json['paid'] as num?) ?? 0),
+      saved: roundPesos((json['saved'] as num?) ?? 0),
     );
   }
 }
@@ -1211,7 +1269,7 @@ class LandContribution {
   final String landName;
   final String category;
   final String structureType;
-  final int amount;
+  final double amount;
 
   factory LandContribution.fromJson(Map<String, dynamic> json) {
     return LandContribution(
@@ -1219,7 +1277,7 @@ class LandContribution {
       landName: json['landName'] as String? ?? '',
       category: json['category'] as String? ?? 'my_lands',
       structureType: json['structureType'] as String? ?? 'farm',
-      amount: (json['amount'] as num?)?.toInt() ?? 0,
+      amount: roundPesos((json['amount'] as num?) ?? 0),
     );
   }
 }
@@ -1239,12 +1297,12 @@ class MonthlyInsights {
   });
 
   final String periodLabel;
-  final int paidInMonth;
+  final double paidInMonth;
   final int paidInstallmentsCount;
-  final int savedInMonth;
-  final int monthlyPace;
+  final double savedInMonth;
+  final double monthlyPace;
   final int paceDeltaPercent;
-  final int remainingDebt;
+  final double remainingDebt;
   final String projectedDebtFreeLabel;
   final List<MonthlyTrendPoint> trend;
   final List<LandContribution> contributionsByLand;
@@ -1257,12 +1315,12 @@ class MonthlyInsights {
     ];
     return MonthlyInsights(
       periodLabel: json['periodLabel'] as String? ?? '${fullMonths[now.month - 1]} ${now.year}',
-      paidInMonth: (json['paidInMonth'] as num?)?.toInt() ?? 0,
+      paidInMonth: roundPesos((json['paidInMonth'] as num?) ?? 0),
       paidInstallmentsCount: (json['paidInstallmentsCount'] as num?)?.toInt() ?? 0,
-      savedInMonth: (json['savedInMonth'] as num?)?.toInt() ?? 0,
-      monthlyPace: (json['monthlyPace'] as num?)?.toInt() ?? 0,
+      savedInMonth: roundPesos((json['savedInMonth'] as num?) ?? 0),
+      monthlyPace: roundPesos((json['monthlyPace'] as num?) ?? 0),
       paceDeltaPercent: (json['paceDeltaPercent'] as num?)?.toInt() ?? 0,
-      remainingDebt: (json['remainingDebt'] as num?)?.toInt() ?? 0,
+      remainingDebt: roundPesos((json['remainingDebt'] as num?) ?? 0),
       projectedDebtFreeLabel: json['projectedDebtFreeLabel'] as String? ?? 'Log a payment',
       trend: (json['trend'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>()

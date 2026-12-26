@@ -1,6 +1,7 @@
 import 'package:intl/intl.dart';
 
-final _numberFormat = NumberFormat('#,##0', 'en_US');
+final _wholeNumberFormat = NumberFormat('#,##0', 'en_US');
+final _centavoNumberFormat = NumberFormat('#,##0.00', 'en_US');
 
 const List<String> kShortMonths = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -12,14 +13,46 @@ const List<String> kFullMonths = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
-String formatPeso(int amount) {
-  final sign = amount < 0 ? '-' : '';
-  return '$sign₱${_numberFormat.format(amount.abs())}';
+/// Rounds any peso amount to exact 2-decimal centavos.
+double roundPesos(num value) {
+  final d = value.toDouble();
+  if (!d.isFinite) return 0.0;
+  return (d * 100.0).round() / 100.0;
 }
 
-String formatCompactPeso(int amount) {
-  final abs = amount.abs();
-  final sign = amount < 0 ? '-' : '';
+/// Parses user input like "5,746.99" or "₱1,245.3" into exact centavos.
+double parsePesos(String raw) {
+  final cleaned = raw.replaceAll(RegExp(r'[₱P,\s]', caseSensitive: false), '');
+  final parsed = double.tryParse(cleaned);
+  if (parsed == null || !parsed.isFinite || parsed < 0) return 0.0;
+  return roundPesos(parsed);
+}
+
+/// Formats a peso amount for TextField prefill ("15000" for whole, "5746.99" for decimals).
+String formatPesoInput(num amount) {
+  final rounded = roundPesos(amount);
+  if (rounded <= 0) return '';
+  if ((rounded - rounded.roundToDouble()).abs() < 0.001) {
+    return rounded.round().toString();
+  }
+  return rounded.toStringAsFixed(2);
+}
+
+String formatPeso(num amount, {bool alwaysShowCentavos = false}) {
+  final rounded = roundPesos(amount);
+  final sign = rounded < 0 ? '-' : '';
+  final abs = rounded.abs();
+  final isWhole = (abs - abs.roundToDouble()).abs() < 0.001;
+  final formatted = (!alwaysShowCentavos && isWhole)
+      ? _wholeNumberFormat.format(abs.round())
+      : _centavoNumberFormat.format(abs);
+  return '$sign₱$formatted';
+}
+
+String formatCompactPeso(num amount) {
+  final rounded = roundPesos(amount);
+  final abs = rounded.abs();
+  final sign = rounded < 0 ? '-' : '';
   if (abs >= 1000000) {
     final m = abs / 1000000;
     return '$sign₱${m == m.roundToDouble() ? m.toStringAsFixed(0) : m.toStringAsFixed(1)}M';
@@ -28,10 +61,10 @@ String formatCompactPeso(int amount) {
     final k = abs / 1000;
     return '$sign₱${k == k.roundToDouble() ? k.toStringAsFixed(0) : k.toStringAsFixed(1)}k';
   }
-  return '$sign₱$abs';
+  return formatPeso(rounded);
 }
 
-String formatNumber(int value) => _numberFormat.format(value);
+String formatNumber(num value) => _wholeNumberFormat.format(value.round());
 
 String formatRate(double rate) {
   if (rate <= 0) return '0%';

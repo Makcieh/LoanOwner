@@ -8,6 +8,7 @@ import { notificationRoutes } from './routes/notifications';
 import { ownerRoutes } from './routes/owners';
 import { paymentRoutes } from './routes/payments';
 import { questRoutes } from './routes/quests';
+import { scannerRoutes } from './routes/scanner';
 import { upgradeRoutes } from './routes/upgrades';
 import type { AppEnv } from './types';
 
@@ -54,6 +55,7 @@ app.route('/api/calendar', calendarRoutes);
 app.route('/api/upgrades', upgradeRoutes);
 app.route('/api/insights', insightRoutes);
 app.route('/api/notifications', notificationRoutes);
+app.route('/api/scanner', scannerRoutes);
 
 app.notFound((c) => {
   return c.json({ error: 'Route not found', path: c.req.path }, 404);

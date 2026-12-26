@@ -5,6 +5,7 @@ import '../../../data/services/cloudflare_api_client.dart';
 import '../../../domain/models/models.dart';
 import '../theme/loanowner_theme.dart';
 import '../utils/formatters.dart';
+import 'bill_screenshot_import_dialog.dart';
 import 'tactile_components.dart';
 
 Future<bool> showAddProductDialog(BuildContext context, LandPlot land) async {
@@ -35,9 +36,11 @@ class _AddProductDialogState extends State<_AddProductDialog> {
   final _feeController = TextEditingController(text: '0');
   final _monthlyController = TextEditingController();
   final _customTermController = TextEditingController();
+  final _currentInstallmentController = TextEditingController(text: '1');
   final _newPersonNameController = TextEditingController();
 
   String? _selectedCaretakerId;
+  String _itemType = 'product';
   bool _showNewPersonRow = false;
   String _newPersonRole = 'Friend';
   bool _invitingPerson = false;
@@ -79,6 +82,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
     _feeController.dispose();
     _monthlyController.dispose();
     _customTermController.dispose();
+    _currentInstallmentController.dispose();
     _newPersonNameController.dispose();
     super.dispose();
   }
@@ -90,28 +94,33 @@ class _AddProductDialogState extends State<_AddProductDialog> {
       double.tryParse(c.text.replaceAll(',', '').trim()) ?? 0.0;
 
   int get _qty => _parseInt(_qtyController).clamp(1, 999);
-  int get _unitPrice => math.max(0, _parseInt(_priceController));
-  int get _subtotal => _unitPrice * _qty;
-  int get _shipping => _isSpayLater ? math.max(0, _parseInt(_shippingController)) : 0;
-  int get _voucher => _isSpayLater ? math.max(0, _parseInt(_voucherController)) : 0;
-  int get _financed => _isSpayLater ? math.max(0, _subtotal + _shipping - _voucher) : _subtotal;
+  double get _unitPrice => parsePesos(_priceController.text);
+  double get _subtotal => roundPesos(_unitPrice * _qty);
+  double get _shipping => _isSpayLater ? parsePesos(_shippingController.text) : 0.0;
+  double get _voucher => _isSpayLater ? parsePesos(_voucherController.text) : 0.0;
+  double get _financed =>
+      _isSpayLater ? roundPesos(math.max(0.0, _subtotal + _shipping - _voucher)) : _subtotal;
   int get _effectiveTerm =>
       (_useCustomTerm ? _parseInt(_customTermController) : _termMonths).clamp(1, 120);
+  int get _currentInstallment =>
+      _parseInt(_currentInstallmentController).clamp(1, _effectiveTerm);
+  int get _paidInstallments => math.max(0, _currentInstallment - 1);
+  int get _remainingTerms => math.max(1, _effectiveTerm - _paidInstallments);
   double get _rate => (_isSavings || _isZeroInterest)
       ? 0.0
       : _parseDouble(_interestController).clamp(0.0, 100.0);
   double get _feeRate =>
       _isSavings ? 0.0 : _parseDouble(_feeController).clamp(0.0, 100.0);
-  int? get _customMonthly {
+  double? get _customMonthly {
     if (!_monthlyOverride) return null;
-    final v = _parseInt(_monthlyController);
+    final v = parsePesos(_monthlyController.text);
     return v > 0 ? v : null;
   }
 
   InstallmentCalculation get _calc => InstallmentCalculator.calculate(
         planType: widget.land.planType,
         principalAmount: _financed,
-        termMonths: _effectiveTerm,
+        termMonths: _remainingTerms,
         monthlyInterestRate: _rate,
         processingFeeRate: _feeRate,
         processingFeeMode: _feeRate > 0 ? 'added' : 'none',
@@ -122,7 +131,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
   void _syncAutoMonthly() {
     if (_monthlyOverride) return;
     final m = _calc.monthlyDue;
-    _monthlyController.text = m > 0 ? '$m' : '';
+    _monthlyController.text = m > 0 ? formatPesoInput(m) : '';
   }
 
   Future<void> _addNewPerson(LoanOwnerController controller) async {
@@ -160,9 +169,9 @@ class _AddProductDialogState extends State<_AddProductDialog> {
       );
       return;
     }
-    if (_subtotal <= 0 || _calc.totalPayable <= 0) {
+    if (_calc.totalPayable <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a price above ₱0.')),
+        const SnackBar(content: Text('Please enter a price or monthly installment above ₱0.')),
       );
       return;
     }
@@ -180,13 +189,15 @@ class _AddProductDialogState extends State<_AddProductDialog> {
         LandProduct(
           id: '',
           name: label,
-          amount: _subtotal,
+          amount: _subtotal > 0 ? _subtotal : calc.totalPayable,
           caretakerId: ownerId,
           caretakerName: owner == null || owner.isSelf ? 'You' : owner.name,
           caretakerInitials: owner?.initials ?? 'YO',
           caretakerAvatarKey: owner?.avatarKey ?? 'farmer',
           caretakerColorTone: owner?.colorTone ?? 'primary',
-          termMonths: calc.termMonths,
+          termMonths: _effectiveTerm,
+          paidInstallments: _paidInstallments,
+          itemType: _itemType,
           interestRate: calc.effectiveInterestRate,
           processingFeeRate: calc.processingFeeRate,
           isZeroInterest: _isZeroInterest || calc.effectiveInterestRate == 0,
@@ -282,7 +293,47 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
+              if (_isSpayLater) ...[
+                const SizedBox(height: 10),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).pop(false);
+                      showBillScreenshotImportDialog(
+                        context,
+                        targetLand: widget.land,
+                        initialProvider: 'spaylater',
+                      );
+                    },
+                    icon: const Icon(Icons.document_scanner_outlined, size: 16),
+                    label: const Text('Or import all items from a Bill Details screenshot →'),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+
+              if (_isSpayLater) ...[
+                Text('Item type', style: tt.labelLarge),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    OrchardFilterChip(
+                      label: 'Product Order',
+                      selected: _itemType == 'product',
+                      onTap: () => setState(() => _itemType = 'product'),
+                    ),
+                    OrchardFilterChip(
+                      label: 'Cash Advance / SLoan',
+                      selected: _itemType == 'cash_advance',
+                      onTap: () => setState(() => _itemType = 'cash_advance'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
 
               // Who is this item for?
               Text('Who is this for?', style: tt.labelLarge),
@@ -393,10 +444,10 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                         const SizedBox(height: 4),
                         TextField(
                           controller: _priceController,
-                          keyboardType: TextInputType.number,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
                           style: LoanOwnerTheme.monoMd(context),
                           onChanged: (_) => setState(_syncAutoMonthly),
-                          decoration: const InputDecoration(prefixText: '₱ ', hintText: '12000'),
+                          decoration: const InputDecoration(prefixText: '₱ ', hintText: '1389.08'),
                         ),
                       ],
                     ),
@@ -423,7 +474,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                           const SizedBox(height: 4),
                           TextField(
                             controller: _shippingController,
-                            keyboardType: TextInputType.number,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             onChanged: (_) => setState(_syncAutoMonthly),
                             decoration: const InputDecoration(prefixText: '₱ ', hintText: '0'),
                           ),
@@ -439,7 +490,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                           const SizedBox(height: 4),
                           TextField(
                             controller: _voucherController,
-                            keyboardType: TextInputType.number,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             onChanged: (_) => setState(_syncAutoMonthly),
                             decoration: const InputDecoration(prefixText: '-₱ ', hintText: '0'),
                           ),
@@ -515,6 +566,27 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                 const SizedBox(height: 10),
                 Row(
                   children: [
+                    SizedBox(
+                      width: 112,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Current [k/$_effectiveTerm]', style: tt.labelMedium),
+                          const SizedBox(height: 4),
+                          TextField(
+                            controller: _currentInstallmentController,
+                            keyboardType: TextInputType.number,
+                            style: LoanOwnerTheme.monoSm(context),
+                            onChanged: (_) => setState(_syncAutoMonthly),
+                            decoration: InputDecoration(
+                              hintText: '1',
+                              suffixText: '/$_effectiveTerm',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -523,7 +595,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                           const SizedBox(height: 4),
                           TextField(
                             controller: _monthlyController,
-                            keyboardType: TextInputType.number,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             style: LoanOwnerTheme.monoSm(context),
                             onChanged: (_) => setState(() => _monthlyOverride = true),
                             decoration: const InputDecoration(prefixText: '₱ ', hintText: 'Auto'),
@@ -531,7 +603,11 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,

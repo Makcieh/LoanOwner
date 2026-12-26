@@ -44,7 +44,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
     super.dispose();
   }
 
-  int get _amount => int.tryParse(_amountController.text.replaceAll(',', '').trim()) ?? 0;
+  double get _amount => parsePesos(_amountController.text);
 
   int _projectedXpFor(LandPlot land) {
     if (_amount <= 0 || land.isDone) return 0;
@@ -115,7 +115,9 @@ class _LogPaymentViewState extends State<LogPaymentView> {
       _selectedMethod = selectedLand.isSpayLater ? 'ShopeePay' : 'GCash';
     }
 
-    final projectedPaid = (selectedLand.paidAmount + _amount).clamp(0, selectedLand.totalAmount);
+    final projectedPaid = roundPesos(
+      (selectedLand.paidAmount + _amount).clamp(0.0, selectedLand.totalAmount),
+    );
     final projectedStage = StageSnapshot.compute(projectedPaid, selectedLand.totalAmount);
     final projectedXp = _projectedXpFor(selectedLand);
 
@@ -431,8 +433,9 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                             _loggedSuccess = false;
                             _selectedMethod = land.isSpayLater ? 'ShopeePay' : _selectedMethod;
                             if (land.monthlyDue > 0 && land.remainingAmount > 0) {
-                              _amountController.text =
-                                  '${math.min(land.monthlyDue, land.remainingAmount)}';
+                              _amountController.text = formatPesoInput(
+                                math.min(land.monthlyDue, land.remainingAmount),
+                              );
                             } else if (land.isDone) {
                               _amountController.clear();
                             }
@@ -507,16 +510,25 @@ class _LogPaymentViewState extends State<LogPaymentView> {
               const SizedBox(height: 6),
               TextField(
                 controller: _amountController,
-                keyboardType: TextInputType.number,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 style: LoanOwnerTheme.monoMd(context),
                 onChanged: (_) => setState(() => _loggedSuccess = false),
-                decoration: const InputDecoration(prefixText: '₱ ', hintText: '2400'),
+                decoration: const InputDecoration(prefixText: '₱ ', hintText: '5746.99'),
               ),
               const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  if (selectedLand.overdueAmount > 0)
+                    OrchardFilterChip(
+                      label: 'Overdue (${formatPeso(selectedLand.overdueAmount)})',
+                      selected: _amount == selectedLand.overdueAmount,
+                      onTap: () => setState(() {
+                        _loggedSuccess = false;
+                        _amountController.text = formatPesoInput(selectedLand.overdueAmount);
+                      }),
+                    ),
                   if (selectedLand.monthlyDue > 0 &&
                       selectedLand.nextInstallmentDue < selectedLand.remainingAmount)
                     OrchardFilterChip(
@@ -524,16 +536,16 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                       selected: _amount == selectedLand.nextInstallmentDue,
                       onTap: () => setState(() {
                         _loggedSuccess = false;
-                        _amountController.text = '${selectedLand.nextInstallmentDue}';
+                        _amountController.text = formatPesoInput(selectedLand.nextInstallmentDue);
                       }),
                     ),
-                  for (final preset in const [500, 1200, 2400])
+                  for (final preset in const [500.0, 1200.0, 2400.0])
                     OrchardFilterChip(
                       label: formatPeso(preset),
                       selected: _amount == preset,
                       onTap: () => setState(() {
                         _loggedSuccess = false;
-                        _amountController.text = '$preset';
+                        _amountController.text = formatPesoInput(preset);
                       }),
                     ),
                   if (selectedLand.remainingAmount > 0)
@@ -542,7 +554,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                       selected: _amount == selectedLand.remainingAmount,
                       onTap: () => setState(() {
                         _loggedSuccess = false;
-                        _amountController.text = '${selectedLand.remainingAmount}';
+                        _amountController.text = formatPesoInput(selectedLand.remainingAmount);
                       }),
                     ),
                 ],

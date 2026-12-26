@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:loanowner/data/repositories/loanowner_controller.dart';
 import 'package:loanowner/data/services/demo_world_store.dart';
 import 'package:loanowner/domain/models/models.dart';
+import 'package:loanowner/domain/services/bill_text_parser.dart';
 import 'package:loanowner/ui/core/utils/formatters.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -24,10 +25,15 @@ void main() {
   });
 
   group('Formatters & Asset mapping', () {
-    test('formats Philippine Peso with tabular commas', () {
+    test('formats Philippine Peso with tabular commas and exact centavos', () {
       expect(formatPeso(0), '₱0');
       expect(formatPeso(2400), '₱2,400');
       expect(formatPeso(43300), '₱43,300');
+      expect(formatPeso(5746.99), '₱5,746.99');
+      expect(formatPeso(1245.3), '₱1,245.30');
+      expect(formatPeso(15000, alwaysShowCentavos: true), '₱15,000.00');
+      expect(parsePesos('₱5,746.99'), 5746.99);
+      expect(parsePesos('1,245.3'), 1245.3);
     });
 
     test('resolves all 4 land types across all 4 stages', () {
@@ -54,13 +60,16 @@ void main() {
       expect(store.user.streakDays, 0);
 
       // 1. Create a real land -> advances Claim Your First Land quest to ready
+      final futureDue = InstallmentCalculator.toIsoDate(
+        DateTime.now().add(const Duration(days: 20)),
+      );
       final farm = store.createLand(
         name: 'My Farm Loan',
         purpose: 'Equipment',
         category: 'my_lands',
         structureType: 'farm',
         totalAmount: 10000,
-        dueDate: '2026-12-28',
+        dueDate: futureDue,
         products: const [LandProduct(id: 'p1', name: 'Tools', amount: 10000)],
         owners: const [],
       );
@@ -118,8 +127,8 @@ void main() {
       );
       expect(byRate.totalInterest, 1500);
       expect(byRate.totalPayable, 6500);
-      expect(byRate.monthlyDue, 542);
-      expect(byRate.lastInstallmentAmount, 538);
+      expect(byRate.monthlyDue, 541.67);
+      expect(byRate.lastInstallmentAmount, 541.63);
 
       final custom = InstallmentCalculator.calculate(
         planType: 'loan',
@@ -384,6 +393,123 @@ void main() {
       expect(sloanUpdated.products.length, 2);
       expect(sloanUpdated.owners.firstWhere((o) => o.caretakerId == carlo.id).shareAmount, 3000);
       expect(sloanUpdated.owners.firstWhere((o) => o.isSelf).shareAmount, 5000);
+    });
+
+    test('parses Shopee SPayLater Bill Details + My Bills text and imports stepping-down bills', () {
+      const sampleText = '''
+Dec 2026 Bill Details
+Unpaid Amount ₱5,746.99
+Due Date 15 Jan 2027
+05 Dec - 04 Jan
+[2/12] Cash Advance (Converted to SLoans) ₱225.84
+[3/12] Infinix XPAD 30e Series ₱1,389.08
+[6/6] DFRobot Analog Turbidity Sensor Module ₱124.96
+
+My Bills
+Nov Overdue Due Date 15 Dec 2026 ₱6,551.74
+Dec Unpaid Due Date 15 Jan 2027 ₱5,746.99
+Jan Unpaid Due Date 15 Feb 2027 ₱5,622.03
+''';
+
+      final parsed = BillTextParser.parse(sampleText);
+      expect(parsed.provider, 'spaylater');
+      expect(parsed.declaredBillAmount, 5746.99);
+      expect(parsed.statementDueDate, '2027-01-15');
+      expect(parsed.billingDay, 15);
+      expect(parsed.statementCycleLabel, '05 Dec - 04 Jan');
+      expect(parsed.items.length, 3);
+      expect(parsed.items[0].itemType, 'cash_advance');
+      expect(parsed.items[0].currentInstallment, 2);
+      expect(parsed.items[0].totalInstallments, 12);
+      expect(parsed.items[0].monthlyAmount, 225.84);
+      expect(parsed.items[2].currentInstallment, 6);
+      expect(parsed.items[2].totalInstallments, 6);
+      expect(parsed.bills.length, 3);
+      expect(parsed.bills.first.billMonth, '2026-11');
+      expect(parsed.bills.first.status, 'overdue');
+      expect(parsed.bills.first.billAmount, 6551.74);
+
+      // Import into DemoWorldStore and verify step-down bills + paying an overdue centavo bill
+      final store = DemoWorldStore();
+      final hub = store.importScannedBill(
+        provider: parsed.provider,
+        landName: 'SPayLater Hub',
+        billingDay: parsed.billingDay,
+        items: parsed.items
+            .map(
+              (item) => LandProduct(
+                id: '',
+                name: item.name,
+                amount: item.remainingAmount,
+                totalAmount: item.remainingAmount,
+                monthlyDue: item.monthlyAmount,
+                termMonths: item.totalInstallments,
+                paidInstallments: item.paidInstallments,
+                itemType: item.itemType,
+                dueDate: item.dueDate,
+              ),
+            )
+            .toList(),
+        bills: parsed.bills
+            .map(
+              (b) => MonthlyBill(
+                id: '',
+                billMonth: b.billMonth,
+                monthLabel: b.monthLabel,
+                cycleLabel: b.cycleLabel,
+                dueDate: b.dueDate,
+                dueDateLabel: InstallmentCalculator.formatShortDateWithYear(b.dueDate),
+                billAmount: b.billAmount,
+                paidAmount: 0,
+                remainingAmount: b.billAmount,
+                status: b.status,
+                isManualOverride: true,
+              ),
+            )
+            .toList(),
+      );
+      expect(hub.isSpayLater, isTrue);
+      expect(hub.products.length, 3);
+      expect(hub.products[2].paidInstallments, 5);
+      expect(hub.products[2].installmentBracketTag, '[6/6]');
+      expect(hub.overdueBillsCount, 1);
+      expect(hub.overdueAmount, 6551.74);
+
+      // Pay the overdue Nov bill by billMonth -> transitions Nov to Paid
+      final (afterPay, xpEarned, _) = store.logPayment(
+        landId: hub.id,
+        amount: 6551.74,
+        method: 'ShopeePay',
+        referenceNote: 'Nov Bill',
+        billMonth: '2026-11',
+      );
+      expect(xpEarned, greaterThan(0));
+      expect(afterPay.overdueBillsCount, 0);
+      expect(
+        afterPay.bills.firstWhere((b) => b.billMonth == '2026-11').isPaid,
+        isTrue,
+      );
+
+      // Upsert & delete a manual bill
+      final withExtra = store.upsertMonthlyBill(
+        hub.id,
+        const MonthlyBill(
+          id: '',
+          billMonth: '2026-10',
+          monthLabel: 'Oct 2026',
+          dueDate: '2026-11-15',
+          dueDateLabel: '15 Nov 2026',
+          billAmount: 999.50,
+          paidAmount: 0,
+          remainingAmount: 999.50,
+          status: 'overdue',
+          isManualOverride: true,
+        ),
+      );
+      final addedBill = withExtra.bills.firstWhere((b) => b.billMonth == '2026-10');
+      expect(addedBill.billAmount, 999.50);
+      final afterDelete = store.deleteMonthlyBill(hub.id, addedBill.id);
+      expect(afterDelete.bills.any((b) => b.billMonth == '2026-10'), isFalse);
     });
   });
 }

@@ -141,7 +141,7 @@ describe('LoanOwner v0.1 Cloudflare Workers + D1 API', () => {
           structureType: 'farm',
           totalAmount: 10000,
           monthlyDue: 2500,
-          dueDate: '2026-12-28',
+          dueDate: new Date(Date.now() + 20 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
           products: [
             { name: 'Item A', amount: 4000 },
             { name: 'Item B', amount: 6000 },
@@ -609,5 +609,179 @@ describe('LoanOwner v0.1 Cloudflare Workers + D1 API', () => {
     expect(sloanAddJson.land.totalAmount).toBe(8000);
     expect(sloanAddJson.land.products).toHaveLength(2);
     expect(sloanAddJson.land.owners.find((o) => o.caretakerId === carlo.id)?.shareAmount).toBe(3000);
+  }, 15000);
+
+  it('parses SPayLater Bill Details + My Bills text, imports centavo bills & [k/n] items, and pays Overdue bill', async () => {
+    const signup = await apiFetch('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ fullName: 'Bill Scanner', email: 'spaybills@loanowner.app', password: 'password123' }),
+    });
+    const { token } = (await signup.json()) as { token: string };
+
+    // 1. Check scanner status
+    const statusRes = await apiFetch('/api/scanner/status', {}, token);
+    expect(statusRes.status).toBe(200);
+    const statusJson = (await statusRes.json()) as { model: string; supportedProviders: string[] };
+    expect(statusJson.model).toBe('gemini-helium');
+    expect(statusJson.supportedProviders).toContain('spaylater');
+
+    // 2. Parse realistic Shopee SPayLater Dec Bill Details + My Bills text
+    const sampleBillText = `
+Dec 2026 Bill Details
+Unpaid Amount
+₱5,746.99
+Due Date 15 Jan 2027
+05 Dec - 04 Jan
+Installment
+[2/12] Cash Advance (Converted to SLoans) ₱225.84
+[2/3] Cash Advance (Converted to SLoans) ₱1,245.3
+[3/12] Ramsta 2.5" SSD 128GB ₱402.57
+[3/12] Infinix XPAD 30e Series ₱1,389.08
+[6/6] DFRobot Analog Turbidity Sensor ₱124.96
+
+My Bills
+Nov
+Overdue
+Due Date 15 Dec 2026
+₱6,551.74
+Dec
+Unpaid
+Due Date 15 Jan 2027
+₱5,746.99
+Jan
+Unpaid
+Due Date 15 Feb 2027
+₱5,622.03
+`;
+
+    const parseRes = await apiFetch(
+      '/api/scanner/parse-bill',
+      {
+        method: 'POST',
+        body: JSON.stringify({ providerHint: 'spaylater', rawText: sampleBillText }),
+      },
+      token
+    );
+    expect(parseRes.status).toBe(200);
+    const parseJson = (await parseRes.json()) as {
+      source: string;
+      result: {
+        provider: string;
+        billingDay: number;
+        statementCycleLabel: string;
+        items: Array<{
+          name: string;
+          currentInstallment: number;
+          totalInstallments: number;
+          paidInstallments: number;
+          monthlyAmount: number;
+          remainingAmount: number;
+          itemType: string;
+          dueDate: string;
+        }>;
+        bills: Array<{
+          billMonth: string;
+          dueDate: string;
+          cycleLabel: string;
+          billAmount: number;
+          status: string;
+        }>;
+      };
+    };
+    expect(parseJson.source).toBe('text-parser');
+    expect(parseJson.result.provider).toBe('spaylater');
+    expect(parseJson.result.billingDay).toBe(15);
+    expect(parseJson.result.statementCycleLabel).toBe('05 Dec - 04 Jan');
+    expect(parseJson.result.items).toHaveLength(5);
+    expect(parseJson.result.items[0].itemType).toBe('cash_advance');
+    expect(parseJson.result.items[1].monthlyAmount).toBe(1245.3);
+    expect(parseJson.result.items[4].paidInstallments).toBe(5); // [6/6] -> 5 paid, 1 left
+    expect(parseJson.result.bills).toHaveLength(3);
+    expect(parseJson.result.bills[0].status).toBe('overdue');
+    expect(parseJson.result.bills[0].billAmount).toBe(6551.74);
+
+    // 3. Import parsed bills & items atomically into SPayLater Hub
+    const importRes = await apiFetch(
+      '/api/lands/import-bill',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          provider: 'spaylater',
+          billingDay: 15,
+          items: parseJson.result.items.map((it) => ({
+            name: it.name,
+            amount: it.remainingAmount,
+            termMonths: it.totalInstallments,
+            paidInstallments: it.paidInstallments,
+            itemType: it.itemType,
+            monthlyDue: it.monthlyAmount,
+            totalAmount: it.remainingAmount,
+            dueDate: it.dueDate,
+          })),
+          bills: parseJson.result.bills,
+        }),
+      },
+      token
+    );
+    expect(importRes.status).toBe(201);
+    const importJson = (await importRes.json()) as {
+      createdNewLand: boolean;
+      land: {
+        id: string;
+        overdueBillsCount: number;
+        overdueAmount: number;
+        monthlyDue: number;
+        dueDate: string;
+        bills: Array<{
+          billMonth: string;
+          billAmount: number;
+          status: string;
+          items: Array<{ name: string; installmentIndex: number }>;
+        }>;
+      };
+    };
+    expect(importJson.createdNewLand).toBe(true);
+    expect(importJson.land.overdueBillsCount).toBe(1);
+    expect(importJson.land.overdueAmount).toBe(6551.74);
+    expect(importJson.land.dueDate).toBe('2026-12-15');
+    expect(importJson.land.monthlyDue).toBe(6551.74);
+
+    // Verify Dec bill has all 5 active items, while Jan bill drops [6/6] DFRobot automatically!
+    const decBill = importJson.land.bills.find((b) => b.billMonth === '2026-12');
+    const janBill = importJson.land.bills.find((b) => b.billMonth === '2027-01');
+    expect(decBill?.items).toHaveLength(5);
+    expect(janBill?.items).toHaveLength(4);
+
+    // 4. Pay exact Overdue Nov bill (₱6,551.74) with centavos -> marks Nov paid and advances dueDate to Dec bill (2027-01-15)
+    const payNov = await apiFetch(
+      '/api/payments',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          landId: importJson.land.id,
+          amount: 6551.74,
+          method: 'ShopeePay',
+          billMonth: '2026-11',
+        }),
+      },
+      token
+    );
+    expect(payNov.status).toBe(201);
+    const payNovJson = (await payNov.json()) as {
+      payment: { amount: number };
+      land: {
+        paidAmount: number;
+        overdueBillsCount: number;
+        dueDate: string;
+        monthlyDue: number;
+        bills: Array<{ billMonth: string; status: string; paidAmount: number }>;
+      };
+    };
+    expect(payNovJson.payment.amount).toBe(6551.74);
+    expect(payNovJson.land.paidAmount).toBe(6551.74);
+    expect(payNovJson.land.overdueBillsCount).toBe(0);
+    expect(payNovJson.land.dueDate).toBe('2027-01-15');
+    expect(payNovJson.land.monthlyDue).toBe(5746.99);
+    expect(payNovJson.land.bills.find((b) => b.billMonth === '2026-11')?.status).toBe('paid');
   }, 15000);
 });

@@ -7,8 +7,10 @@ import {
   computeStageInfo,
   computeUpdatedStreak,
   computeWorldLevelAfterXp,
+  formatPesoText,
   formatShortDate,
   resolveNextUnpaidDueDate,
+  roundPesos,
   XP_PER_LEVEL,
 } from '../utils/gamification';
 import { loadEnrichedLands } from './lands';
@@ -16,9 +18,10 @@ import { loadEnrichedLands } from './lands';
 const logPaymentSchema = z.object({
   landId: z.string().trim().min(1, 'Land ID is required'),
   caretakerId: z.string().trim().optional(),
-  amount: z.number().int().positive('Payment amount must be greater than 0'),
+  amount: z.number().positive('Payment amount must be greater than 0').transform(roundPesos),
   method: z.enum(['GCash', 'Maya', 'ShopeePay', 'Bank Transfer', 'Cash']).default('GCash'),
   referenceNote: z.string().trim().max(200).default(''),
+  billMonth: z.string().trim().regex(/^\d{4}-\d{2}$/).optional(),
 });
 
 export const paymentRoutes = new Hono<AppEnv>();
@@ -90,7 +93,7 @@ paymentRoutes.post('/', async (c) => {
     return c.json({ error: 'Invalid payment payload', details: parsed.error.flatten() }, 400);
   }
 
-  const { landId, amount, method, referenceNote } = parsed.data;
+  const { landId, amount, method, referenceNote, billMonth } = parsed.data;
 
   const [land, user] = await Promise.all([
     c.env.DB.prepare(
@@ -126,12 +129,12 @@ paymentRoutes.post('/', async (c) => {
   if (!land) return c.json({ error: 'Land not found' }, 404);
   if (!user) return c.json({ error: 'User not found' }, 404);
 
-  const remaining = Math.max(0, land.total_amount - land.paid_amount);
+  const remaining = roundPesos(Math.max(0, land.total_amount - land.paid_amount));
   if (remaining <= 0) {
     return c.json({ error: 'This land is already fully paid off' }, 400);
   }
 
-  const appliedAmount = Math.min(amount, remaining);
+  const appliedAmount = roundPesos(Math.min(amount, remaining));
 
   const caretakerId = parsed.data.caretakerId;
   let caretakerInfo: { id: string; name: string; initials: string; is_self: number } | null = null;
@@ -157,7 +160,7 @@ paymentRoutes.post('/', async (c) => {
   }
 
   const previousStage = computeStageInfo(land.paid_amount, land.total_amount);
-  const newPaidAmount = land.paid_amount + appliedAmount;
+  const newPaidAmount = roundPesos(land.paid_amount + appliedAmount);
   const nextStage = computeStageInfo(newPaidAmount, land.total_amount);
   const xpEarned = calculatePaymentXp(appliedAmount);
   const levelUpdate = computeWorldLevelAfterXp(user.world_level, user.xp, user.lifetime_xp ?? user.xp, xpEarned);
@@ -165,6 +168,57 @@ paymentRoutes.post('/', async (c) => {
   const todayDate = now.slice(0, 10);
   const nextStreak = computeUpdatedStreak(user.streak_days, user.last_payment_date, todayDate);
   const paymentId = crypto.randomUUID();
+
+  // If paying a specific monthly bill (or SPayLater with tracked bills), apply payment to that bill row
+  const existingLandsBefore = await loadEnrichedLands(c.env.DB, userId);
+  const currentEnrichedLand = existingLandsBefore.find((l) => l.id === landId);
+  const targetBill = billMonth
+    ? currentEnrichedLand?.bills.find((b) => b.billMonth === billMonth)
+    : currentEnrichedLand && currentEnrichedLand.bills.length > 0
+      ? currentEnrichedLand.bills.find((b) => b.status !== 'paid')
+      : undefined;
+
+  const billStatements: D1PreparedStatement[] = [];
+  let updatedBillsForDue = currentEnrichedLand?.bills;
+  if (targetBill) {
+    const newBillPaid = roundPesos(Math.min(targetBill.billAmount, targetBill.paidAmount + appliedAmount));
+    const newBillStatus =
+      roundPesos(targetBill.billAmount - newBillPaid) <= 0.009
+        ? 'paid'
+        : targetBill.dueDate < todayDate
+          ? 'overdue'
+          : 'partial';
+    billStatements.push(
+      c.env.DB.prepare(
+        `INSERT INTO land_bills (id, land_id, bill_month, cycle_label, due_date, bill_amount, paid_amount, status, is_manual_override, note, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(land_id, bill_month) DO UPDATE SET
+           paid_amount = excluded.paid_amount,
+           status = excluded.status,
+           bill_amount = CASE WHEN land_bills.bill_amount <= 0 THEN excluded.bill_amount ELSE land_bills.bill_amount END,
+           updated_at = excluded.updated_at`
+      ).bind(
+        targetBill.id.startsWith('proj_') ? crypto.randomUUID() : targetBill.id,
+        landId,
+        targetBill.billMonth,
+        targetBill.cycleLabel,
+        targetBill.dueDate,
+        targetBill.billAmount,
+        newBillPaid,
+        newBillStatus,
+        targetBill.isManualOverride ? 1 : 0,
+        targetBill.note,
+        now,
+        now
+      )
+    );
+    updatedBillsForDue = currentEnrichedLand?.bills.map((b) =>
+      b.billMonth === targetBill.billMonth
+        ? { ...b, paidAmount: newBillPaid, remainingAmount: roundPesos(Math.max(0, b.billAmount - newBillPaid)), status: newBillStatus }
+        : b
+    );
+  }
+
   const nextDueDate = resolveNextUnpaidDueDate({
     planType: land.plan_type || 'loan',
     totalAmount: land.total_amount,
@@ -173,16 +227,32 @@ paymentRoutes.post('/', async (c) => {
     termMonths: land.term_months || 1,
     firstDueDate: land.first_due_date || land.due_date,
     billingDay: land.billing_day || 5,
+    bills: updatedBillsForDue,
   });
+
+  const nextUnpaidBill = updatedBillsForDue?.find((b) => b.status !== 'paid');
+  const nextMonthlyDue =
+    nextUnpaidBill && nextUnpaidBill.remainingAmount > 0 ? nextUnpaidBill.remainingAmount : land.monthly_due;
 
   const statements: D1PreparedStatement[] = [
     c.env.DB.prepare(
       `INSERT INTO payments (id, user_id, land_id, caretaker_id, amount, method, reference_note, xp_earned, paid_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(paymentId, userId, landId, caretakerInfo.id, appliedAmount, method, referenceNote, xpEarned, now),
+    ).bind(
+      paymentId,
+      userId,
+      landId,
+      caretakerInfo.id,
+      appliedAmount,
+      method,
+      referenceNote || (targetBill ? `${targetBill.monthLabel} Bill` : ''),
+      xpEarned,
+      now
+    ),
 
-    c.env.DB.prepare(`UPDATE lands SET paid_amount = ?, due_date = ?, updated_at = ? WHERE id = ? AND user_id = ?`).bind(
+    c.env.DB.prepare(`UPDATE lands SET paid_amount = ?, monthly_due = ?, due_date = ?, updated_at = ? WHERE id = ? AND user_id = ?`).bind(
       newPaidAmount,
+      nextMonthlyDue,
       nextDueDate,
       now,
       landId,
@@ -190,12 +260,13 @@ paymentRoutes.post('/', async (c) => {
     ),
 
     c.env.DB.prepare(
-      `UPDATE land_owners SET paid_amount = paid_amount + ? WHERE land_id = ? AND caretaker_id = ?`
+      `UPDATE land_owners SET paid_amount = ROUND(paid_amount + ?, 2) WHERE land_id = ? AND caretaker_id = ?`
     ).bind(appliedAmount, landId, caretakerInfo.id),
 
     c.env.DB.prepare(
       `UPDATE users SET xp = ?, lifetime_xp = ?, world_level = ?, streak_days = ?, last_payment_date = ? WHERE id = ?`
     ).bind(levelUpdate.xp, levelUpdate.lifetimeXp, levelUpdate.worldLevel, nextStreak, todayDate, userId),
+    ...billStatements,
   ];
 
   // Auto-unlock level-gated landmarks if user leveled up
@@ -231,12 +302,12 @@ paymentRoutes.post('/', async (c) => {
         ? Math.min(q.target_progress, newPaidAmount)
         : Math.min(q.target_progress, q.current_progress + 1);
     const nextStatus = updatedProgress >= q.target_progress ? 'ready' : 'active';
-    const nextDueLabel =
-      nextStatus === 'ready'
-        ? 'Ready to claim'
-        : q.progress_unit === 'pesos'
-          ? `₱${Math.max(0, q.target_progress - updatedProgress).toLocaleString('en-US')} left`
-          : `${updatedProgress} / ${q.target_progress} ${q.progress_unit}`;
+      const nextDueLabel =
+        nextStatus === 'ready'
+          ? 'Ready to claim'
+          : q.progress_unit === 'pesos'
+            ? `${formatPesoText(Math.max(0, q.target_progress - updatedProgress))} left`
+            : `${updatedProgress} / ${q.target_progress} ${q.progress_unit}`;
     statements.push(
       c.env.DB.prepare(
         `UPDATE quests SET current_progress = ?, status = ?, due_label = ?, action_label = CASE WHEN ? = 'ready' THEN 'Claim XP' ELSE action_label END WHERE id = ?`
@@ -255,7 +326,7 @@ paymentRoutes.post('/', async (c) => {
         userId,
         landId,
         `${land.name} reached Stage ${nextStage.stage} · ${nextStage.label}!`,
-        `Logged ₱${appliedAmount.toLocaleString('en-US')} via ${method} (+${xpEarned} XP). Progress is now ${nextStage.percent}%.`,
+        `Logged ${formatPesoText(appliedAmount)} via ${method} (+${xpEarned} XP). Progress is now ${nextStage.percent}%.`,
         `/lands/${landId}`,
         now
       )
@@ -269,7 +340,7 @@ paymentRoutes.post('/', async (c) => {
         crypto.randomUUID(),
         userId,
         landId,
-        `${caretakerInfo.name} logged ₱${appliedAmount.toLocaleString('en-US')} on ${land.name}`,
+        `${caretakerInfo.name} logged ${formatPesoText(appliedAmount)} on ${land.name}`,
         `Applied via ${method} (+${xpEarned} XP).`,
         caretakerInfo.initials,
         `/lands/${landId}`,
@@ -356,7 +427,7 @@ paymentRoutes.delete('/:id', async (c) => {
   ];
 
   if (land) {
-    const newPaid = Math.max(0, land.paid_amount - payment.amount);
+    const newPaid = roundPesos(Math.max(0, land.paid_amount - payment.amount));
     const nextDue = resolveNextUnpaidDueDate({
       planType: land.plan_type || 'loan',
       totalAmount: land.total_amount,
@@ -375,7 +446,7 @@ paymentRoutes.delete('/:id', async (c) => {
         userId
       ),
       c.env.DB.prepare(
-        `UPDATE land_owners SET paid_amount = MAX(0, paid_amount - ?) WHERE land_id = ? AND caretaker_id = ?`
+        `UPDATE land_owners SET paid_amount = ROUND(MAX(0, paid_amount - ?), 2) WHERE land_id = ? AND caretaker_id = ?`
       ).bind(payment.amount, land.id, payment.caretaker_id)
     );
   }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../domain/models/models.dart';
+import '../../domain/services/bill_text_parser.dart';
 import '../services/cloudflare_api_client.dart';
 import '../services/demo_world_store.dart';
 import '../services/local_storage.dart';
@@ -52,7 +53,7 @@ class LoanOwnerController extends ChangeNotifier {
   late List<UpgradeItem> _landmarkUpgrades;
   late List<CalendarEvent> _calendarEvents;
   late List<UpcomingDueItem> _upcomingDueDates;
-  late int _dueTotalInMonth;
+  late double _dueTotalInMonth;
   late MonthlyInsights _insights;
   late List<AppNotification> _notifications;
   late NotificationPreferences _preferences;
@@ -79,7 +80,7 @@ class LoanOwnerController extends ChangeNotifier {
   List<UpgradeItem> get landmarkUpgrades => List.unmodifiable(_landmarkUpgrades);
   List<CalendarEvent> get calendarEvents => List.unmodifiable(_calendarEvents);
   List<UpcomingDueItem> get upcomingDueDates => List.unmodifiable(_upcomingDueDates);
-  int get dueTotalInMonth => _dueTotalInMonth;
+  double get dueTotalInMonth => _dueTotalInMonth;
   MonthlyInsights get insights => _insights;
   List<AppNotification> get notifications => List.unmodifiable(_notifications);
   NotificationPreferences get preferences => _preferences;
@@ -337,7 +338,7 @@ class LoanOwnerController extends ChangeNotifier {
       _caretakerUpgrades = cUpgrades;
       _landmarkUpgrades = lUpgrades;
       final (calEvents, upcoming, dueTotal) =
-          results[6] as (List<CalendarEvent>, List<UpcomingDueItem>, int);
+          results[6] as (List<CalendarEvent>, List<UpcomingDueItem>, double);
       _calendarEvents = calEvents;
       _upcomingDueDates = upcoming;
       _dueTotalInMonth = dueTotal;
@@ -357,22 +358,23 @@ class LoanOwnerController extends ChangeNotifier {
     required String category,
     String? planType,
     required String structureType,
-    required int totalAmount,
-    int? principalAmount,
+    required double totalAmount,
+    double? principalAmount,
     int? termMonths,
-    int? monthlyDue,
+    double? monthlyDue,
     double interestRate = 0,
     double processingFeeRate = 0,
     String processingFeeMode = 'none',
     int? billingDay,
     bool isZeroInterest = false,
-    int shippingFee = 0,
-    int voucherDiscount = 0,
+    double shippingFee = 0,
+    double voucherDiscount = 0,
     String shopName = '',
     double lateFeeRate = 0,
     bool monthlyDueOverride = false,
     required String dueDate,
     required List<LandProduct> products,
+    List<MonthlyBill> bills = const [],
     required List<LandOwnerShare> owners,
   }) async {
     final resolvedPlanType = planType ??
@@ -400,6 +402,7 @@ class LoanOwnerController extends ChangeNotifier {
         monthlyDueOverride: monthlyDueOverride,
         dueDate: dueDate,
         products: products,
+        bills: bills,
         owners: owners
             .map((o) => {
                   'caretakerId': o.caretakerId,
@@ -433,6 +436,7 @@ class LoanOwnerController extends ChangeNotifier {
       monthlyDueOverride: monthlyDueOverride,
       dueDate: dueDate,
       products: products,
+      bills: bills,
       owners: owners,
     );
     _syncFromDemo();
@@ -441,23 +445,126 @@ class LoanOwnerController extends ChangeNotifier {
     return created;
   }
 
+  Future<bool> checkVisionScannerAvailable() async {
+    if (!_usingLiveApi) return false;
+    try {
+      return await _api.fetchScannerVisionConfigured();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<ScannedBillResult> scanBill({
+    String providerHint = 'spaylater',
+    String? rawText,
+    List<({String base64, String mimeType})> images = const [],
+  }) async {
+    if (images.isNotEmpty) {
+      if (!_usingLiveApi) {
+        throw const ApiException(
+          'Automatic image scanning requires connecting to your Cloudflare Workers API with GEMINI_API_KEY configured. You can use Paste Bill Text right now for instant offline parsing!',
+        );
+      }
+      return _api.parseBillRemote(
+        providerHint: providerHint,
+        rawText: rawText,
+        images: images,
+      );
+    }
+    final trimmed = (rawText ?? '').trim();
+    if (trimmed.isEmpty) {
+      throw const ApiException('Paste bill text or upload a screenshot to scan.');
+    }
+    if (_usingLiveApi) {
+      try {
+        return await _api.parseBillRemote(providerHint: providerHint, rawText: trimmed);
+      } catch (_) {
+        return BillTextParser.parse(trimmed, providerHint: providerHint);
+      }
+    }
+    return BillTextParser.parse(trimmed, providerHint: providerHint);
+  }
+
+  Future<LandPlot> importScannedBill({
+    String? landId,
+    String? landName,
+    required String provider,
+    required int billingDay,
+    bool replaceExisting = false,
+    required List<LandProduct> items,
+    required List<MonthlyBill> bills,
+  }) async {
+    if (_usingLiveApi) {
+      final land = await _api.importScannedBill(
+        landId: landId,
+        landName: landName,
+        provider: provider,
+        billingDay: billingDay,
+        replaceExisting: replaceExisting,
+        items: items,
+        bills: bills,
+      );
+      await refreshAll();
+      return land;
+    }
+    final land = _demo.importScannedBill(
+      landId: landId,
+      landName: landName,
+      provider: provider,
+      billingDay: billingDay,
+      replaceExisting: replaceExisting,
+      items: items,
+      bills: bills,
+    );
+    _syncFromDemo();
+    _saveDemoIfEnabled();
+    notifyListeners();
+    return land;
+  }
+
+  Future<LandPlot> upsertMonthlyBill(String landId, MonthlyBill bill) async {
+    if (_usingLiveApi) {
+      final updated = await _api.upsertMonthlyBill(landId, bill);
+      await refreshAll();
+      return updated;
+    }
+    final updated = _demo.upsertMonthlyBill(landId, bill);
+    _syncFromDemo();
+    _saveDemoIfEnabled();
+    notifyListeners();
+    return updated;
+  }
+
+  Future<LandPlot> deleteMonthlyBill(String landId, String billId) async {
+    if (_usingLiveApi) {
+      final updated = await _api.deleteMonthlyBill(landId, billId);
+      await refreshAll();
+      return updated;
+    }
+    final updated = _demo.deleteMonthlyBill(landId, billId);
+    _syncFromDemo();
+    _saveDemoIfEnabled();
+    notifyListeners();
+    return updated;
+  }
+
   Future<LandPlot> updateLand(
     String landId, {
     String? name,
     String? purpose,
     String? planType,
     String? structureType,
-    int? totalAmount,
-    int? principalAmount,
+    double? totalAmount,
+    double? principalAmount,
     int? termMonths,
-    int? monthlyDue,
+    double? monthlyDue,
     double? interestRate,
     double? processingFeeRate,
     String? processingFeeMode,
     int? billingDay,
     bool? isZeroInterest,
-    int? shippingFee,
-    int? voucherDiscount,
+    double? shippingFee,
+    double? voucherDiscount,
     String? shopName,
     double? lateFeeRate,
     bool? monthlyDueOverride,
@@ -557,9 +664,10 @@ class LoanOwnerController extends ChangeNotifier {
   Future<(LandPlot, int, bool)> logPayment({
     required String landId,
     String? caretakerId,
-    required int amount,
+    required double amount,
     required String method,
     String referenceNote = '',
+    String? billMonth,
   }) async {
     if (_usingLiveApi) {
       final res = await _api.logPayment(
@@ -568,6 +676,7 @@ class LoanOwnerController extends ChangeNotifier {
         amount: amount,
         method: method,
         referenceNote: referenceNote,
+        billMonth: billMonth,
       );
       await refreshAll();
       final land = LandPlot.fromJson(res['land'] as Map<String, dynamic>);
@@ -584,6 +693,7 @@ class LoanOwnerController extends ChangeNotifier {
       amount: amount,
       method: method,
       referenceNote: referenceNote,
+      billMonth: billMonth,
     );
     _syncFromDemo();
     _saveDemoIfEnabled();
@@ -673,7 +783,7 @@ class LoanOwnerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> assignOwnerToLand(String landId, Caretaker caretaker, int shareAmount) async {
+  Future<void> assignOwnerToLand(String landId, Caretaker caretaker, double shareAmount) async {
     if (_usingLiveApi) {
       await _api.assignOwnerToLand(
         landId: landId,

@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/require_auth';
 import type { AppEnv } from '../types';
-import { formatShortDate } from '../utils/gamification';
+import { formatPesoText, formatShortDate, roundPesos } from '../utils/gamification';
 
 const updateNotificationPrefsSchema = z.object({
   notifyDue3Days: z.boolean().optional(),
@@ -56,8 +56,8 @@ notificationRoutes.get('/', async (c) => {
       const diffDays = Math.round((dueMs - todayMs) / (24 * 60 * 60 * 1000));
       if (diffDays <= 3) {
         const notifId = `due_${land.id}_${land.due_date.slice(0, 10)}`;
-        const remaining = Math.max(0, land.total_amount - land.paid_amount);
-        const amountDue = land.monthly_due > 0 ? Math.min(land.monthly_due, remaining) : remaining;
+        const remaining = roundPesos(Math.max(0, land.total_amount - land.paid_amount));
+        const amountDue = roundPesos(land.monthly_due > 0 ? Math.min(land.monthly_due, remaining) : remaining);
         const isOverdue = diffDays < 0;
         const whenText = isOverdue
           ? `${Math.abs(diffDays)} day${Math.abs(diffDays) === 1 ? '' : 's'} overdue`
@@ -76,8 +76,8 @@ notificationRoutes.get('/', async (c) => {
             isOverdue ? 'Overdue' : 'Due Soon',
             formatShortDate(land.due_date),
             `${land.name} is ${whenText.toLowerCase()}`,
-            `Scheduled ${land.plan_type === 'spaylater' ? 'SPayLater bill' : 'installment'} of ₱${amountDue.toLocaleString('en-US')} on ${formatShortDate(land.due_date)}.`,
-            `₱${amountDue.toLocaleString('en-US')} due`,
+            `Scheduled ${land.plan_type === 'spaylater' ? 'SPayLater bill' : 'installment'} of ${formatPesoText(amountDue)} on ${formatShortDate(land.due_date)}.`,
+            `${formatPesoText(amountDue)} due`,
             `/pay?landId=${land.id}`,
             nowIso
           )
