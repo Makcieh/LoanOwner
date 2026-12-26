@@ -84,27 +84,51 @@ function getGeminiApiKey(env: Env): string | null {
   return key && key.length > 0 ? key : null;
 }
 
-function extractTextFromInteractionResponse(payload: unknown): string | null {
+export function extractTextFromInteractionResponse(payload: unknown): string | null {
   if (!payload || typeof payload !== 'object') return null;
   const obj = payload as Record<string, unknown>;
   if (typeof obj.output_text === 'string' && obj.output_text.trim().length > 0) {
     return obj.output_text.trim();
   }
-  const steps = Array.isArray(obj.steps) ? obj.steps : Array.isArray(obj.outputs) ? obj.outputs : [];
-  const texts: string[] = [];
-  for (const step of steps) {
-    if (!step || typeof step !== 'object') continue;
-    const s = step as Record<string, unknown>;
-    if (typeof s.text === 'string') texts.push(s.text);
-    const parts = Array.isArray(s.parts) ? s.parts : Array.isArray(s.content) ? s.content : [];
-    for (const part of parts) {
-      if (part && typeof part === 'object') {
+
+  // Gemini Interactions v1 returns `steps`: [user_input, thought?, model_output, ...].
+  // Extract ONLY `model_output` text blocks (never `user_input` or `thought` summaries).
+  if (Array.isArray(obj.steps)) {
+    const modelSteps = obj.steps.filter(
+      (step): step is Record<string, unknown> =>
+        Boolean(step) && typeof step === 'object' && (step as Record<string, unknown>).type === 'model_output'
+    );
+    const texts: string[] = [];
+    for (const s of modelSteps) {
+      if (typeof s.text === 'string' && s.text.trim().length > 0) {
+        texts.push(s.text);
+      }
+      const parts = Array.isArray(s.content) ? s.content : Array.isArray(s.parts) ? s.parts : [];
+      for (const part of parts) {
+        if (!part || typeof part !== 'object') continue;
         const p = part as Record<string, unknown>;
-        if (typeof p.text === 'string') texts.push(p.text);
+        if ((p.type === undefined || p.type === 'text') && typeof p.text === 'string' && p.text.trim().length > 0) {
+          texts.push(p.text);
+        }
       }
     }
+    if (texts.length > 0) return texts.join('\n').trim();
   }
-  return texts.length > 0 ? texts.join('\n').trim() : null;
+
+  // Fallback for legacy `outputs` array shape
+  if (Array.isArray(obj.outputs)) {
+    const texts: string[] = [];
+    for (const out of obj.outputs) {
+      if (!out || typeof out !== 'object') continue;
+      const o = out as Record<string, unknown>;
+      if ((o.type === undefined || o.type === 'text') && typeof o.text === 'string' && o.text.trim().length > 0) {
+        texts.push(o.text);
+      }
+    }
+    if (texts.length > 0) return texts.join('\n').trim();
+  }
+
+  return null;
 }
 
 function normalizeGeminiPayload(raw: Record<string, unknown>, providerHint: 'spaylater' | 'sloan' | 'gloan'): ParsedBillResult {
@@ -278,6 +302,7 @@ scannerRoutes.post('/parse-bill', async (c) => {
       type: 'image',
       data: img.base64.replace(/^data:image\/[a-z]+;base64,/i, ''),
       mime_type: img.mimeType,
+      resolution: 'high',
     })),
   ];
 
@@ -308,12 +333,18 @@ scannerRoutes.post('/parse-bill', async (c) => {
         detail: errText.slice(0, 400),
       })
     );
+    const userMessage =
+      geminiRes.status === 401 || geminiRes.status === 403
+        ? 'Gemini API key was rejected. Verify GEMINI_API_KEY in Cloudflare Worker secrets.'
+        : geminiRes.status === 429
+          ? 'Gemini OCR rate limit reached. Wait a moment and retry, or use Paste Bill Text.'
+          : 'Could not scan screenshot right now. Please try a clearer screenshot or use Paste Bill Text.';
     return c.json(
       {
-        error: 'Could not scan screenshot right now. Please try a clearer screenshot or use Paste Bill Text.',
+        error: userMessage,
         visionConfigured: true,
       },
-      502
+      geminiRes.status === 429 ? 429 : 502
     );
   }
 

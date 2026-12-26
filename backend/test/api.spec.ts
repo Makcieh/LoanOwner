@@ -1,6 +1,7 @@
 import { applyD1Migrations, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { extractTextFromInteractionResponse } from '../src/routes/scanner';
 
 declare module 'cloudflare:workers' {
   interface Env {
@@ -784,4 +785,44 @@ Due Date 15 Feb 2027
     expect(payNovJson.land.monthlyDue).toBe(5746.99);
     expect(payNovJson.land.bills.find((b) => b.billMonth === '2026-11')?.status).toBe('paid');
   }, 15000);
+
+  it('extracts ONLY model_output JSON from Gemini Interactions v1 steps (ignoring user_input & thought)', () => {
+    const v1Response = {
+      id: 'int_test_123',
+      status: 'completed',
+      steps: [
+        {
+          type: 'user_input',
+          content: [
+            { type: 'text', text: 'Extract SPayLater screenshot...' },
+            { type: 'image', mime_type: 'image/jpeg', data: 'BASE64' },
+          ],
+        },
+        {
+          type: 'thought',
+          summary: [{ type: 'text', text: 'Reading 23 installment rows...' }],
+        },
+        {
+          type: 'model_output',
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                provider: 'spaylater',
+                billingDay: 15,
+                bills: [{ billMonth: '2026-11', dueDate: '2026-12-15', billAmount: 6551.74, status: 'overdue' }],
+                items: [{ name: 'Cash Advance', currentInstallment: 2, totalInstallments: 12, monthlyAmount: 225.84, itemType: 'cash_advance' }],
+              }),
+            },
+          ],
+        },
+      ],
+    };
+
+    const extracted = extractTextFromInteractionResponse(v1Response);
+    expect(extracted).toBeTruthy();
+    const parsed = JSON.parse(extracted!) as { provider: string; bills: Array<{ billAmount: number }> };
+    expect(parsed.provider).toBe('spaylater');
+    expect(parsed.bills[0].billAmount).toBe(6551.74);
+  });
 });
