@@ -72,6 +72,21 @@ class LoanOwnerController extends ChangeNotifier {
   PortfolioSummary get summary => _summary;
   List<LandPlot> get lands => List.unmodifiable(_lands);
   LandPlot? get spayLaterHub => _lands.where((l) => l.isSpayLater).firstOrNull;
+  List<PlanetSummary> get planets {
+    final out = <PlanetSummary>[];
+    for (final pt in const ['sloan', 'gloan']) {
+      final matching = _lands.where((l) => l.effectivePlanetType == pt).toList();
+      if (matching.isNotEmpty) {
+        out.add(PlanetSummary.fromLands(pt, matching));
+      }
+    }
+    return out;
+  }
+
+  PlanetSummary planetFor(String planetType) {
+    final matching = _lands.where((l) => l.effectivePlanetType == planetType).toList();
+    return PlanetSummary.fromLands(planetType, matching);
+  }
   List<PaymentRecord> get payments => List.unmodifiable(_payments);
   CaretakersSummary get caretakersSummary => _caretakersSummary;
   List<Caretaker> get caretakers => List.unmodifiable(_caretakers);
@@ -357,6 +372,13 @@ class LoanOwnerController extends ChangeNotifier {
     required String purpose,
     required String category,
     String? planType,
+    String? planetType,
+    String externalLoanId = '',
+    String lenderName = '',
+    String startDate = '',
+    double protectionFeeRate = 0,
+    double protectionFeeAmount = 0,
+    double penaltiesAmount = 0,
     required String structureType,
     required double totalAmount,
     double? principalAmount,
@@ -385,6 +407,13 @@ class LoanOwnerController extends ChangeNotifier {
         purpose: purpose,
         category: category,
         planType: resolvedPlanType,
+        planetType: planetType,
+        externalLoanId: externalLoanId,
+        lenderName: lenderName,
+        startDate: startDate,
+        protectionFeeRate: protectionFeeRate,
+        protectionFeeAmount: protectionFeeAmount,
+        penaltiesAmount: penaltiesAmount,
         structureType: structureType,
         totalAmount: totalAmount,
         principalAmount: principalAmount,
@@ -419,6 +448,13 @@ class LoanOwnerController extends ChangeNotifier {
       purpose: purpose,
       category: category,
       planType: resolvedPlanType,
+      planetType: planetType,
+      externalLoanId: externalLoanId,
+      lenderName: lenderName,
+      startDate: startDate,
+      protectionFeeRate: protectionFeeRate,
+      protectionFeeAmount: protectionFeeAmount,
+      penaltiesAmount: penaltiesAmount,
       structureType: structureType,
       totalAmount: totalAmount,
       principalAmount: principalAmount,
@@ -493,6 +529,7 @@ class LoanOwnerController extends ChangeNotifier {
     bool replaceExisting = false,
     required List<LandProduct> items,
     required List<MonthlyBill> bills,
+    List<ScannedLoanSummary> loans = const [],
   }) async {
     if (_usingLiveApi) {
       final land = await _api.importScannedBill(
@@ -503,6 +540,7 @@ class LoanOwnerController extends ChangeNotifier {
         replaceExisting: replaceExisting,
         items: items,
         bills: bills,
+        loans: loans,
       );
       await refreshAll();
       return land;
@@ -515,6 +553,7 @@ class LoanOwnerController extends ChangeNotifier {
       replaceExisting: replaceExisting,
       items: items,
       bills: bills,
+      loans: loans,
     );
     _syncFromDemo();
     _saveDemoIfEnabled();

@@ -3,9 +3,9 @@ import '../../ui/core/utils/formatters.dart';
 import '../models/installment_plan.dart';
 
 /// Deterministic client-side parser mirroring the backend's `bill_parser.ts`.
-/// Parses Shopee SPayLater (`Bill Details` + `My Bills`), SLoan, and GLoan text
-/// copied from scrolling screenshots (e.g. via Android Select Text / Google Lens)
-/// instantly offline with centavo precision.
+/// Parses Shopee SPayLater (`Bill Details` + `My Bills`), Shopee SLoan (`Loan Details`
+/// + `Outstanding Loans`), and GCash GLoan (`Breakdown of Charges`) text copied from
+/// scrolling screenshots instantly offline with exact centavo precision.
 class BillTextParser {
   BillTextParser._();
 
@@ -58,6 +58,420 @@ class BillTextParser {
     return 'product';
   }
 
+  static List<ScannedMonthlyBill> _buildGeneratedLoanBills({
+    required int termMonths,
+    required int paidInstallments,
+    required double monthlyDue,
+    required double totalPayable,
+    required String nextDueDate,
+    required int billingDay,
+    String startDate = '',
+  }) {
+    final term = termMonths.clamp(1, 120);
+    final paidCount = paidInstallments.clamp(0, term);
+    final monthly = roundPesos(math.max(0.01, monthlyDue));
+    final total = roundPesos(totalPayable > 0 ? totalPayable : monthly * term);
+    final day = billingDay.clamp(1, 31);
+    final firstDue = startDate.length >= 10
+        ? InstallmentCalculator.addMonthsClamped(InstallmentCalculator.parseDate(startDate), 1, day)
+        : InstallmentCalculator.addMonthsClamped(InstallmentCalculator.parseDate(nextDueDate), -paidCount, day);
+
+    final list = <ScannedMonthlyBill>[];
+    var cumulative = 0.0;
+    for (var i = 0; i < term; i++) {
+      final dueIso = InstallmentCalculator.toIsoDate(
+        InstallmentCalculator.addMonthsClamped(firstDue, i, day),
+      );
+      final isLast = i == term - 1;
+      final amt = isLast && total > cumulative && (total - cumulative - monthly).abs() < monthly * 1.5
+          ? roundPesos(math.max(0.01, total - cumulative))
+          : monthly;
+      cumulative = roundPesos(cumulative + amt);
+      final isPaid = i < paidCount;
+      final bm = InstallmentCalculator.billMonthFromDueDate(dueIso, isSpayLater: false);
+      list.add(
+        ScannedMonthlyBill(
+          billMonth: bm,
+          monthLabel: InstallmentCalculator.formatBillMonthLabel(bm),
+          dueDate: dueIso,
+          cycleLabel: '${i + 1}/$term',
+          billAmount: amt,
+          status: isPaid ? 'paid' : 'unpaid',
+        ),
+      );
+    }
+    return list;
+  }
+
+  static ScannedLoanSummary? _tryParseGLoan(String text) {
+    final lower = text.toLowerCase();
+    if (!lower.contains('gloan') &&
+        !lower.contains('fuse financing') &&
+        !lower.contains('breakdown of charges') &&
+        !lower.contains('loan account id')) {
+      return null;
+    }
+
+    final acctMatch = RegExp(r'Loan\s+Account\s+ID\s*[:\n\r\s]*([A-Z0-9-]{4,24})', caseSensitive: false)
+        .firstMatch(text);
+    final externalId = acctMatch?.group(1)?.trim().toUpperCase() ?? '';
+
+    final lenderMatch = RegExp(r'Lender\s*[:\n\r\s]*([^\n\r]{3,60})', caseSensitive: false).firstMatch(text);
+    final lenderName = lenderMatch?.group(1)?.trim() ??
+        (lower.contains('fuse') ? 'Fuse Financing Inc.' : 'GCash GLoan');
+
+    final dueOnMatch = RegExp(
+      r'Loan\s+Due\s+on\s+([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|\d{4}-\d{2}-\d{2})',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final nextDueDate = (dueOnMatch != null ? _parseHumanDate(dueOnMatch.group(1)!) : null) ??
+        InstallmentCalculator.toIsoDate(DateTime.now().add(const Duration(days: 14)));
+    final billingDay = InstallmentCalculator.parseDate(nextDueDate).day.clamp(1, 31);
+
+    final totalDueMatch = RegExp(
+          r'Total\s+Amount\s+Due[^\d₱P]{0,20}(?:PHP|₱|P)?\s*([\d,]+\.\d{1,2}|[\d,]+)',
+          caseSensitive: false,
+        ).firstMatch(text) ??
+        RegExp(
+          r'Loan\s+Due\s+on[^\n\r]*[\n\r]+\s*(?:PHP|₱|P)\s*([\d,]+\.\d{1,2}|[\d,]+)',
+          caseSensitive: false,
+        ).firstMatch(text);
+    final monthlyDue = totalDueMatch != null ? parsePesos(totalDueMatch.group(1)!) : 0.0;
+
+    final principalMatch = RegExp(
+      r'Principal\s+Amount[^\d₱P]{0,20}(?:PHP|₱|P)?\s*([\d,]+\.\d{1,2}|[\d,]+)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final interestDueMatch = RegExp(
+      r'Interest\s+Due[^\d₱P]{0,20}(?:PHP|₱|P)?\s*([\d,]+\.\d{1,2}|[\d,]+)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final penaltiesMatch = RegExp(
+      r'Penalties\s+Due[^\d₱P]{0,20}(?:PHP|₱|P)?\s*([\d,]+\.\d{1,2}|[\d,]+)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final penalties = penaltiesMatch != null ? parsePesos(penaltiesMatch.group(1)!) : 0.0;
+
+    final rateMatch = RegExp(r'Interest\s+Rate\s*[:\n\r\s]*([\d.]+)\s*%', caseSensitive: false).firstMatch(text);
+    final interestRate = double.tryParse(rateMatch?.group(1) ?? '') ?? 0.0;
+
+    final paidOutOf = RegExp(
+      r'(?:Amount\s+Paid[^\d₱P]{0,20})?(?:PHP|₱|P)?\s*([\d,]+(?:\.\d{1,2})?)\s+out\s+of\s+(?:PHP|₱|P)?\s*([\d,]+(?:\.\d{1,2})?)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final paidAmount = paidOutOf != null ? parsePesos(paidOutOf.group(1)!) : 0.0;
+    final totalOutOf = paidOutOf != null ? parsePesos(paidOutOf.group(2)!) : 0.0;
+
+    final schedMatch = RegExp(r'(\d{1,3})\s+of\s+(\d{1,3})\s+paid', caseSensitive: false).firstMatch(text);
+    final paidInst = schedMatch != null ? (int.tryParse(schedMatch.group(1)!) ?? 0) : 0;
+    final termMonths = schedMatch != null ? (int.tryParse(schedMatch.group(2)!) ?? 1).clamp(1, 120) : 1;
+
+    final resolvedMonthly = monthlyDue > 0
+        ? monthlyDue
+        : (totalOutOf > 0 ? roundPesos(totalOutOf / termMonths) : 0.0);
+    final totalPayable = totalOutOf > 0 ? totalOutOf : roundPesos(resolvedMonthly * termMonths);
+    if (totalPayable <= 0 && resolvedMonthly <= 0) return null;
+
+    final estPrincipal = principalMatch != null && parsePesos(principalMatch.group(1)!) > 0
+        ? roundPesos(parsePesos(principalMatch.group(1)!) * termMonths)
+        : totalPayable;
+    final estInterest = interestDueMatch != null && parsePesos(interestDueMatch.group(1)!) > 0
+        ? roundPesos(parsePesos(interestDueMatch.group(1)!) * termMonths)
+        : roundPesos(math.max(0.0, totalPayable - estPrincipal));
+
+    final bills = _buildGeneratedLoanBills(
+      termMonths: termMonths,
+      paidInstallments: paidInst,
+      monthlyDue: resolvedMonthly,
+      totalPayable: totalPayable,
+      nextDueDate: nextDueDate,
+      billingDay: billingDay,
+    );
+
+    return ScannedLoanSummary(
+      provider: 'gloan',
+      name: externalId.isNotEmpty ? 'GLoan · $externalId' : 'GLoan · ${formatPeso(totalPayable)}',
+      externalLoanId: externalId,
+      lenderName: lenderName,
+      principalAmount: estPrincipal > 0 && estPrincipal <= totalPayable ? estPrincipal : totalPayable,
+      totalPayable: totalPayable,
+      paidAmount: roundPesos(math.min(paidAmount, totalPayable)),
+      monthlyDue: resolvedMonthly,
+      termMonths: termMonths,
+      paidInstallments: paidInst,
+      billingDay: billingDay,
+      interestRate: interestRate,
+      totalInterestAmount: estInterest,
+      penaltiesAmount: penalties,
+      nextDueDate: nextDueDate,
+      bills: bills,
+    );
+  }
+
+  static ScannedLoanSummary? _tryParseSLoanDetails(String text) {
+    final lower = text.toLowerCase();
+    if (!lower.contains('monthly repayment details') &&
+        !lower.contains('total loan amount') &&
+        !lower.contains('loan tenure') &&
+        !lower.contains('loan protection')) {
+      return null;
+    }
+
+    final principalMatch = RegExp(
+          r'(?:PHP|₱|P)\s*([\d,]+(?:\.\d{1,2})?)\s*[\n\r]+\s*Total\s+loan\s+amount',
+          caseSensitive: false,
+        ).firstMatch(text) ??
+        RegExp(
+          r'Total\s+loan\s+amount[^\d₱P]{0,20}(?:PHP|₱|P)?\s*([\d,]+(?:\.\d{1,2})?)',
+          caseSensitive: false,
+        ).firstMatch(text);
+    final principal = principalMatch != null ? parsePesos(principalMatch.group(1)!) : 0.0;
+
+    final startMatch = RegExp(
+      r'Start\s+Date\s*[:\s]*(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2})',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final startDate = startMatch != null ? (_parseHumanDate(startMatch.group(1)!) ?? '') : '';
+
+    final tenureMatch = RegExp(r'Loan\s+Tenure\s*[:\s]*(\d{1,3})\s*months?', caseSensitive: false).firstMatch(text);
+    final parsedTenure = tenureMatch != null ? (int.tryParse(tenureMatch.group(1)!) ?? 0).clamp(1, 120) : 0;
+
+    final totalIntMatch = RegExp(
+      r'Total\s+Interest\s+Amount[^\d₱P]{0,20}(?:PHP|₱|P)?\s*([\d,]+(?:\.\d{1,2})?)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final totalInt = totalIntMatch != null ? parsePesos(totalIntMatch.group(1)!) : 0.0;
+
+    final rateMatch = RegExp(r'Monthly\s+Interest\s+Rate[^\d]{0,16}([\d.]+)\s*%', caseSensitive: false).firstMatch(text);
+    final rate = double.tryParse(rateMatch?.group(1) ?? '') ?? 0.0;
+
+    final protAmtMatch = RegExp(
+      r'Total\s+Fee\s+for\s+Loan\s+Protection[^\d₱P]{0,20}(?:PHP|₱|P)?\s*([\d,]+(?:\.\d{1,2})?)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final protAmt = protAmtMatch != null ? parsePesos(protAmtMatch.group(1)!) : 0.0;
+
+    final protRateMatch = RegExp(
+      r'Monthly\s+Fee\s+for\s+Loan\s+Protection\s*%?[^\d]{0,16}([\d.]+)\s*%',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final protRate = double.tryParse(protRateMatch?.group(1) ?? '') ?? 0.0;
+
+    final loanIdMatch = RegExp(r'Loan\s+ID\s*[:\s]*([A-Za-z0-9-]{6,32})', caseSensitive: false).firstMatch(text);
+    final externalLoanId = loanIdMatch?.group(1)?.trim() ?? '';
+
+    final lines = text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+    final rowHeader = RegExp(r'^(\d{1,2})\s*\/\s*(\d{1,3})\s*,?\s*[₱P]\s*([\d,]+(?:\.\d{1,2})?)', caseSensitive: false);
+    final dueRegex = RegExp(
+      r'Due\s+Date\s*:?\s*(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2})',
+      caseSensitive: false,
+    );
+
+    final bills = <ScannedMonthlyBill>[];
+    var maxTenureFromRows = 0;
+
+    for (var i = 0; i < lines.length; i++) {
+      final rm = rowHeader.firstMatch(lines[i]);
+      if (rm == null) continue;
+      final instIdx = math.max(1, int.tryParse(rm.group(1)!) ?? 1);
+      final instTotal = math.max(instIdx, (int.tryParse(rm.group(2)!) ?? instIdx).clamp(1, 120));
+      final billAmount = parsePesos(rm.group(3)!);
+      if (billAmount <= 0) continue;
+      if (instTotal > maxTenureFromRows) maxTenureFromRows = instTotal;
+
+      final local = <String>[lines[i]];
+      for (var j = i + 1; j < math.min(lines.length, i + 4); j++) {
+        if (rowHeader.hasMatch(lines[j])) break;
+        local.add(lines[j]);
+      }
+      final block = local.join(' ');
+      final dm = dueRegex.firstMatch(block);
+      final dueIso = dm != null ? _parseHumanDate(dm.group(1)!) : null;
+      if (dueIso == null) continue;
+
+      final status = RegExp(r'\boverdue\b', caseSensitive: false).hasMatch(block)
+          ? 'overdue'
+          : RegExp(r'\bunpaid\b', caseSensitive: false).hasMatch(block)
+              ? 'unpaid'
+              : RegExp(r'\bpaid\b', caseSensitive: false).hasMatch(block)
+                  ? 'paid'
+                  : 'unpaid';
+      final bm = InstallmentCalculator.billMonthFromDueDate(dueIso, isSpayLater: false);
+      bills.add(
+        ScannedMonthlyBill(
+          billMonth: bm,
+          monthLabel: InstallmentCalculator.formatBillMonthLabel(bm),
+          dueDate: dueIso,
+          cycleLabel: '$instIdx/$instTotal',
+          billAmount: billAmount,
+          status: status,
+        ),
+      );
+    }
+
+    bills.sort((a, b) => a.dueDate.compareTo(b.dueDate));
+    final termMonths = math.max(1, parsedTenure > 0 ? parsedTenure : (maxTenureFromRows > 0 ? maxTenureFromRows : bills.length));
+    if (principal <= 0 && bills.isEmpty) return null;
+
+    final billsSum = roundPesos(bills.fold<double>(0.0, (s, b) => s + b.billAmount));
+    final computedTotal = roundPesos(principal + totalInt + protAmt);
+    final totalPayable = billsSum > 0 ? billsSum : math.max(principal, computedTotal);
+    final paidBills = bills.where((b) => b.status == 'paid').toList();
+    final paidAmount = roundPesos(paidBills.fold<double>(0.0, (s, b) => s + b.billAmount));
+    final paidInst = paidBills.length;
+    final nextUnpaid = bills.where((b) => b.status != 'paid').firstOrNull;
+    final nextDueDate = nextUnpaid?.dueDate ??
+        (bills.isNotEmpty
+            ? bills.last.dueDate
+            : (startDate.isNotEmpty
+                ? InstallmentCalculator.toIsoDate(
+                    InstallmentCalculator.addMonthsClamped(
+                      InstallmentCalculator.parseDate(startDate),
+                      1,
+                      InstallmentCalculator.parseDate(startDate).day,
+                    ),
+                  )
+                : InstallmentCalculator.toIsoDate(DateTime.now().add(const Duration(days: 30)))));
+    final billingDay = InstallmentCalculator.parseDate(nextDueDate).day.clamp(1, 31);
+    final monthlyDue = nextUnpaid?.billAmount ??
+        (bills.isNotEmpty ? bills.last.billAmount : roundPesos(totalPayable / termMonths));
+    final penalties = roundPesos(
+      paidBills.fold<double>(
+        0.0,
+        (s, b) => s + (b.billAmount > monthlyDue + 1.0 ? b.billAmount - monthlyDue : 0.0),
+      ),
+    );
+
+    final displayPrincipal = principal > 0 ? principal : totalPayable;
+    final dateTag = startDate.isNotEmpty ? formatMonthDay(startDate) : '';
+    final name = dateTag.isNotEmpty
+        ? 'SLoan · $dateTag (${formatPeso(displayPrincipal)})'
+        : 'SLoan (${formatPeso(displayPrincipal)})';
+
+    return ScannedLoanSummary(
+      provider: 'sloan',
+      name: name,
+      externalLoanId: externalLoanId,
+      lenderName: 'Shopee SLoan',
+      startDate: startDate,
+      principalAmount: displayPrincipal,
+      totalPayable: totalPayable,
+      paidAmount: paidAmount,
+      monthlyDue: monthlyDue,
+      termMonths: termMonths,
+      paidInstallments: paidInst,
+      billingDay: billingDay,
+      interestRate: rate,
+      totalInterestAmount: totalInt,
+      protectionFeeRate: protRate,
+      protectionFeeAmount: protAmt,
+      penaltiesAmount: penalties,
+      nextDueDate: nextDueDate,
+      bills: bills.isNotEmpty
+          ? bills
+          : _buildGeneratedLoanBills(
+              termMonths: termMonths,
+              paidInstallments: paidInst,
+              monthlyDue: monthlyDue,
+              totalPayable: totalPayable,
+              nextDueDate: nextDueDate,
+              billingDay: billingDay,
+              startDate: startDate,
+            ),
+    );
+  }
+
+  static List<ScannedLoanSummary> _tryParseSLoanOutstandingList(String text) {
+    final lines = text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+    final withdrawRegex = RegExp(
+      r'Withdraw\s+Date\s*:?\s*(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2})',
+      caseSensitive: false,
+    );
+    final dueEveryRegex = RegExp(
+      r'[₱P]\s*([\d,]+(?:\.\d{1,2})?)\s+due\s+on\s+every\s+(\d{1,2})(?:st|nd|rd|th)?',
+      caseSensitive: false,
+    );
+    final unpaidFracRegex = RegExp(r'(\d{1,2})\s*\/\s*(\d{1,3})\s+unpaid', caseSensitive: false);
+    final standalonePeso = RegExp(r'^[₱P]\s*([\d,]+(?:\.\d{1,2})?)\s*$', caseSensitive: false);
+
+    final loans = <ScannedLoanSummary>[];
+    for (var i = 0; i < lines.length; i++) {
+      final wm = withdrawRegex.firstMatch(lines[i]);
+      if (wm == null) continue;
+      final startDate = _parseHumanDate(wm.group(1)!) ?? '';
+
+      final block = <String>[lines[i]];
+      for (var j = i + 1; j < math.min(lines.length, i + 7); j++) {
+        if (withdrawRegex.hasMatch(lines[j])) break;
+        block.add(lines[j]);
+      }
+      final blockText = block.join('\n');
+      final dueMatch = dueEveryRegex.firstMatch(blockText);
+      final unpaidMatch = unpaidFracRegex.firstMatch(blockText);
+      if (dueMatch == null && unpaidMatch == null) continue;
+
+      var principal = 0.0;
+      for (final bl in block) {
+        if (dueEveryRegex.hasMatch(bl)) continue;
+        final pm = standalonePeso.firstMatch(bl);
+        if (pm != null) {
+          principal = parsePesos(pm.group(1)!);
+          break;
+        }
+      }
+      final monthlyDue = dueMatch != null ? parsePesos(dueMatch.group(1)!) : 0.0;
+      final billingDay = dueMatch != null
+          ? (int.tryParse(dueMatch.group(2)!) ?? 15).clamp(1, 31)
+          : (startDate.isNotEmpty ? InstallmentCalculator.parseDate(startDate).day : 15);
+      final unpaidCount = unpaidMatch != null ? (int.tryParse(unpaidMatch.group(1)!) ?? 1) : 1;
+      final termMonths = unpaidMatch != null ? (int.tryParse(unpaidMatch.group(2)!) ?? 12).clamp(1, 120) : 12;
+      final paidInst = math.max(0, termMonths - unpaidCount);
+      final resolvedMonthly = monthlyDue > 0 ? monthlyDue : roundPesos(principal / termMonths);
+      final totalPayable = roundPesos(resolvedMonthly * termMonths);
+      final paidAmount = roundPesos(resolvedMonthly * paidInst);
+
+      final firstDueDate = startDate.isNotEmpty
+          ? InstallmentCalculator.addMonthsClamped(InstallmentCalculator.parseDate(startDate), 1, billingDay)
+          : DateTime.now().add(const Duration(days: 30));
+      final nextDueIso = InstallmentCalculator.toIsoDate(
+        InstallmentCalculator.addMonthsClamped(firstDueDate, paidInst, billingDay),
+      );
+      final bills = _buildGeneratedLoanBills(
+        termMonths: termMonths,
+        paidInstallments: paidInst,
+        monthlyDue: resolvedMonthly,
+        totalPayable: totalPayable,
+        nextDueDate: nextDueIso,
+        billingDay: billingDay,
+        startDate: startDate,
+      );
+
+      final displayPrincipal = principal > 0 ? principal : totalPayable;
+      final dateTag = startDate.isNotEmpty ? formatMonthDay(startDate) : '';
+      loans.add(
+        ScannedLoanSummary(
+          provider: 'sloan',
+          name: dateTag.isNotEmpty
+              ? 'SLoan · $dateTag (${formatPeso(displayPrincipal)})'
+              : 'SLoan (${formatPeso(displayPrincipal)})',
+          lenderName: 'Shopee SLoan',
+          startDate: startDate,
+          principalAmount: displayPrincipal,
+          totalPayable: totalPayable,
+          paidAmount: paidAmount,
+          monthlyDue: resolvedMonthly,
+          termMonths: termMonths,
+          paidInstallments: paidInst,
+          billingDay: billingDay,
+          totalInterestAmount: roundPesos(math.max(0.0, totalPayable - displayPrincipal)),
+          nextDueDate: nextDueIso,
+          bills: bills,
+        ),
+      );
+    }
+    return loans;
+  }
+
   static ScannedBillResult parse(
     String rawText, {
     String providerHint = 'spaylater',
@@ -69,6 +483,82 @@ class BillTextParser {
         .where((l) => l.isNotEmpty)
         .toList();
     final warnings = <String>[];
+
+    // 0A. GLoan Account screen
+    final gloan = _tryParseGLoan(text);
+    if (gloan != null) {
+      final unpaidSum = roundPesos(
+        gloan.bills.where((b) => b.status != 'paid').fold<double>(0.0, (s, b) => s + b.billAmount),
+      );
+      return ScannedBillResult(
+        provider: 'gloan',
+        billingDay: gloan.billingDay,
+        statementBillMonth: InstallmentCalculator.billMonthFromDueDate(gloan.nextDueDate, isSpayLater: false),
+        statementDueDate: gloan.nextDueDate,
+        statementCycleLabel: '${gloan.paidInstallments} of ${gloan.termMonths} paid',
+        declaredBillAmount: gloan.monthlyDue,
+        items: const [],
+        bills: gloan.bills,
+        loans: [gloan],
+        itemsMonthlySum: 0,
+        billsTotalUnpaid: unpaidSum,
+        warnings: warnings,
+        source: 'text-parser',
+      );
+    }
+
+    // 0B. SLoan scrolling Loan Details
+    final sloanDetail = _tryParseSLoanDetails(text);
+    if (sloanDetail != null) {
+      final unpaidSum = roundPesos(
+        sloanDetail.bills.where((b) => b.status != 'paid').fold<double>(0.0, (s, b) => s + b.billAmount),
+      );
+      return ScannedBillResult(
+        provider: 'sloan',
+        billingDay: sloanDetail.billingDay,
+        statementBillMonth: InstallmentCalculator.billMonthFromDueDate(sloanDetail.nextDueDate, isSpayLater: false),
+        statementDueDate: sloanDetail.nextDueDate,
+        statementCycleLabel: '${sloanDetail.paidInstallments}/${sloanDetail.termMonths} paid',
+        declaredBillAmount: sloanDetail.monthlyDue,
+        items: const [],
+        bills: sloanDetail.bills,
+        loans: [sloanDetail],
+        itemsMonthlySum: 0,
+        billsTotalUnpaid: unpaidSum,
+        warnings: warnings,
+        source: 'text-parser',
+      );
+    }
+
+    // 0C. SLoan Outstanding Loans multi-loan overview
+    final sloanList = _tryParseSLoanOutstandingList(text);
+    if (sloanList.isNotEmpty) {
+      final first = sloanList.first;
+      final unpaidSum = roundPesos(
+        sloanList.fold<double>(
+          0.0,
+          (sum, l) =>
+              sum + l.bills.where((b) => b.status != 'paid').fold<double>(0.0, (s, b) => s + b.billAmount),
+        ),
+      );
+      return ScannedBillResult(
+        provider: 'sloan',
+        billingDay: first.billingDay,
+        statementBillMonth: InstallmentCalculator.billMonthFromDueDate(first.nextDueDate, isSpayLater: false),
+        statementDueDate: first.nextDueDate,
+        statementCycleLabel: '${sloanList.length} active loans',
+        declaredBillAmount: roundPesos(sloanList.fold<double>(0.0, (s, l) => s + l.monthlyDue)),
+        items: const [],
+        bills: first.bills,
+        loans: sloanList,
+        itemsMonthlySum: 0,
+        billsTotalUnpaid: unpaidSum,
+        warnings: [
+          'Found ${sloanList.length} SLoan(s) from Outstanding Loans. Scan each loan\'s Loan Details scrolling screen anytime to sync exact Loan ID, interest rate, and historical paid fees.',
+        ],
+        source: 'text-parser',
+      );
+    }
 
     final lowerAll = text.toLowerCase();
     final provider = lowerAll.contains('gloan')
@@ -302,7 +792,7 @@ class BillTextParser {
     }
     if (items.isEmpty && sortedBills.isEmpty) {
       warnings.add(
-        'No installment lines ([k/n] ...) or monthly bills (Due Date ...) were found. Copy the full Bill Details or My Bills section and try again.',
+        'No installment items, monthly bills, or SLoan/GLoan details were found. Copy the full Bill Details, SLoan Loan Details, or GLoan Breakdown screen and try again.',
       );
     }
 
@@ -315,6 +805,7 @@ class BillTextParser {
       declaredBillAmount: declaredBillAmount,
       items: items,
       bills: sortedBills,
+      loans: const [],
       itemsMonthlySum: itemsMonthlySum,
       billsTotalUnpaid: billsTotalUnpaid,
       warnings: warnings,

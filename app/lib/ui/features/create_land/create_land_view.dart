@@ -12,7 +12,9 @@ import '../../core/widgets/floating_land_island.dart';
 import '../../core/widgets/tactile_components.dart';
 
 class CreateLandView extends StatefulWidget {
-  const CreateLandView({super.key});
+  const CreateLandView({super.key, this.initialPlanet});
+
+  final String? initialPlanet;
 
   @override
   State<CreateLandView> createState() => _CreateLandViewState();
@@ -68,6 +70,11 @@ class _CreateLandViewState extends State<CreateLandView> {
       now.day,
     );
     _billingDay = _firstDueDate.day;
+    if (widget.initialPlanet == 'sloan') {
+      _applyPresetValues('SLoan');
+    } else if (widget.initialPlanet == 'gloan') {
+      _applyPresetValues('GLoan');
+    }
   }
 
   @override
@@ -304,7 +311,10 @@ class _CreateLandViewState extends State<CreateLandView> {
   }
 
   void _applyPreset(String preset) {
-    setState(() {
+    setState(() => _applyPresetValues(preset));
+  }
+
+  void _applyPresetValues(String preset) {
       _selectedPreset = preset;
       _monthlyOverride = false;
       _useCustomTerm = false;
@@ -315,15 +325,15 @@ class _CreateLandViewState extends State<CreateLandView> {
         }
         if (preset == 'SLoan') {
           _selectedStructure = 'farm';
-          _termMonths = 6;
-          _interestController.text = '2.5';
+          _termMonths = 12;
+          _interestController.text = '3.95';
           _feeController.text = '0';
           _feeMode = 'none';
-          _lateFeeRate = 2.5;
+          _lateFeeRate = 5.0;
         } else if (preset == 'GLoan') {
           _selectedStructure = 'hotel';
-          _termMonths = 6;
-          _interestController.text = '2.5';
+          _termMonths = 9;
+          _interestController.text = '4.59';
           _feeController.text = '3';
           _feeMode = 'deducted';
           _lateFeeRate = 1.0;
@@ -361,7 +371,6 @@ class _CreateLandViewState extends State<CreateLandView> {
         _selectedStructure = 'orchard';
       }
       _onPlanInputChanged();
-    });
   }
 
   void _recalculateFromProducts() {
@@ -615,6 +624,17 @@ class _CreateLandViewState extends State<CreateLandView> {
         );
       }
 
+      final resolvedPlanetType = _planType == 'loan'
+          ? inferPlanetType(
+              'loan',
+              _effectiveLandName,
+              _selectedPreset == 'SLoan'
+                  ? 'sloan'
+                  : _selectedPreset == 'GLoan'
+                      ? 'gloan'
+                      : widget.initialPlanet,
+            )
+          : '';
       final createdOrMerged = await controller.createLand(
         name: _effectiveLandName,
         purpose: _purposeController.text.trim().isEmpty
@@ -626,6 +646,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                 ? 'shared'
                 : 'my_lands',
         planType: _planType,
+        planetType: resolvedPlanetType,
         structureType: _planType == 'spaylater' ? 'spaylater' : _selectedStructure,
         totalAmount: calc.totalPayable,
         principalAmount: _financedPrincipal > 0 ? _financedPrincipal : calc.totalPayable,
@@ -999,7 +1020,11 @@ class _CreateLandViewState extends State<CreateLandView> {
                                 initialTab: 0,
                               );
                               if (imported != null && context.mounted) {
-                                context.go('/lands/${imported.id}');
+                                context.go(
+                                  imported.isOnPlanet
+                                      ? '/planets/${imported.effectivePlanetType}'
+                                      : '/lands/${imported.id}',
+                                );
                               }
                             },
                             icon: const Icon(Icons.help_outline, size: 16),
@@ -1020,7 +1045,11 @@ class _CreateLandViewState extends State<CreateLandView> {
                                 initialTab: 1,
                               );
                               if (imported != null && context.mounted) {
-                                context.go('/lands/${imported.id}');
+                                context.go(
+                                  imported.isOnPlanet
+                                      ? '/planets/${imported.effectivePlanetType}'
+                                      : '/lands/${imported.id}',
+                                );
                               }
                             },
                             icon: const Icon(Icons.upload_file_outlined, size: 16),

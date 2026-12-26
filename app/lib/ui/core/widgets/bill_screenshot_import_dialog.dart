@@ -7,6 +7,7 @@ import '../../../data/services/cloudflare_api_client.dart';
 import '../../../domain/models/models.dart';
 import '../theme/loanowner_theme.dart';
 import '../utils/formatters.dart';
+import 'recommended_screenshot_examples.dart';
 import 'tactile_components.dart';
 
 /// Opens the guided Screenshot & Bill Text Importer for SPayLater, SLoan, and GLoan.
@@ -71,6 +72,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
   ScannedBillResult? _scanned;
   List<ScannedBillItem> _reviewItems = [];
   List<ScannedMonthlyBill> _reviewBills = [];
+  List<ScannedLoanSummary> _reviewLoans = [];
 
   @override
   void initState() {
@@ -103,8 +105,8 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
   }
 
   Future<void> _pickScreenshot() async {
-    if (_screenshots.length >= 2) {
-      setState(() => _error = 'You can attach up to 2 screenshots (Bill Details + My Bills).');
+    if (_screenshots.length >= 3) {
+      setState(() => _error = 'You can attach up to 3 screenshots per scan.');
       return;
     }
     try {
@@ -153,6 +155,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
         _provider = result.provider;
         _reviewItems = result.items.map((i) => i.copyWith(caretakerId: selfId)).toList();
         _reviewBills = List<ScannedMonthlyBill>.from(result.bills);
+        _reviewLoans = List<ScannedLoanSummary>.from(result.loans);
         if (widget.targetLand == null && _landNameController.text.trim().isEmpty) {
           _landNameController.text = result.provider == 'spaylater'
               ? 'SPayLater Hub'
@@ -175,9 +178,10 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
     if (scanned == null) return;
     final selectedItems = _reviewItems.where((i) => i.selected).toList();
     final selectedBills = _reviewBills.where((b) => b.selected).toList();
+    final selectedLoans = _reviewLoans.where((l) => l.selected).toList();
 
-    if (selectedItems.isEmpty && selectedBills.isEmpty) {
-      setState(() => _error = 'Select at least one installment item or monthly bill to import.');
+    if (selectedItems.isEmpty && selectedBills.isEmpty && selectedLoans.isEmpty) {
+      setState(() => _error = 'Select at least one loan, installment item, or monthly bill to import.');
       return;
     }
 
@@ -230,17 +234,15 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
         replaceExisting: _replaceExisting,
         items: products,
         bills: bills,
+        loans: selectedLoans,
       );
 
       if (!mounted) return;
       Navigator.of(context).pop(land);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Imported ${selectedItems.length} items & ${selectedBills.length} monthly bills into ${land.name}!',
-          ),
-        ),
-      );
+      final snackText = selectedLoans.isNotEmpty
+          ? 'Imported ${selectedLoans.length} ${selectedLoans.length == 1 ? 'loan' : 'loans'} into ${planetDisplayName(selectedLoans.first.provider)}!'
+          : 'Imported ${selectedItems.length} items & ${selectedBills.length} monthly bills into ${land.name}!';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(snackText)));
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = e is ApiException ? e.message : 'Unable to save imported bills.');
@@ -400,11 +402,40 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
+    final guideSubtitle = switch (_provider) {
+      'gloan' =>
+        'Expand "View Breakdown of Charges" before snapping so Principal, Interest, Amount Paid, and 0 of 9 paid schedule import onto your GLoan Planet.',
+      'sloan' =>
+        'Snap a scrolling "Loan Details" screenshot (down to 1/12) so already-Paid months auto-credit your SLoan Planet, or snap "Outstanding Loans" to add all active SLoans at once.',
+      _ =>
+        'Uploading both your latest Bill Details AND your My Bills (Unpaid) screen lets LoanOwner import every [k/n] installment item, Cash Advance, Overdue bill, and future step-down total automatically.',
+    };
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Text('Choose App to View Recommended Screenshot Example', style: tt.labelLarge),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final p in const [
+              ('spaylater', 'Shopee SPayLater'),
+              ('sloan', 'Shopee SLoan'),
+              ('gloan', 'GCash GLoan'),
+            ])
+              OrchardFilterChip(
+                label: p.$2,
+                selected: _provider == p.$1,
+                onTap: () => setState(() => _provider = p.$1),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
         Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: cs.secondaryContainer.withValues(alpha: 0.4),
             borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
@@ -413,16 +444,23 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.tips_and_updates_outlined, color: cs.secondary, size: 22),
+              Icon(Icons.tips_and_updates_outlined, color: cs.secondary, size: 20),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Best Result: Capture These 2 Screens Together', style: tt.titleSmall),
+                    Text(
+                      _provider == 'gloan'
+                          ? 'Recommended GLoan Screenshot'
+                          : _provider == 'sloan'
+                              ? 'Recommended SLoan Screenshots'
+                              : 'Recommended SPayLater Screenshots',
+                      style: tt.titleSmall,
+                    ),
                     const SizedBox(height: 2),
                     Text(
-                      'Uploading both your latest Bill Details AND your My Bills (Unpaid) screen lets LoanOwner import every [k/n] installment item, Cash Advance, Overdue bill, and exact future monthly total automatically.',
+                      guideSubtitle,
                       style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                     ),
                   ],
@@ -431,55 +469,10 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
 
-        // Side-by-side 2-screen capture instructions
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final sideBySide = constraints.maxWidth >= 460;
-            final card1 = _GuideScreenCard(
-              stepNumber: 'Screen A',
-              title: 'Bill Details (Latest Month)',
-              pathHint: 'Shopee → Me → SPayLater → My Bills → tap month (e.g. Dec)',
-              bullets: const [
-                'Use Android Scrolling / Long Screenshot ("Scroll" or "Capture More") so all [k/n] items appear in 1 image.',
-                'Include the top header: Unpaid Amount, Due Date, and cycle dates (e.g. 05 Dec - 04 Jan).',
-                'Make sure the [3/12] tags on the left and ₱ amounts on the right are not cut off.',
-              ],
-              icon: Icons.receipt_long_outlined,
-              accent: cs.primary,
-            );
-            final card2 = _GuideScreenCard(
-              stepNumber: 'Screen B',
-              title: 'My Bills (Unpaid Tab)',
-              pathHint: 'Shopee → Me → SPayLater → My Bills → Unpaid tab',
-              bullets: const [
-                'Take a scrolling screenshot showing Current Bills (including any red Overdue month) and all Upcoming Bills.',
-                'Captures exact future step-down totals (Dec → Jan → Feb → …) and due dates (e.g. 15th of each month).',
-                'Also works for SLoan and GCash GLoan repayment schedule screens.',
-              ],
-              icon: Icons.calendar_view_month_outlined,
-              accent: cs.tertiary,
-            );
-            if (sideBySide) {
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: card1),
-                  const SizedBox(width: 12),
-                  Expanded(child: card2),
-                ],
-              );
-            }
-            return Column(
-              children: [
-                card1,
-                const SizedBox(height: 10),
-                card2,
-              ],
-            );
-          },
-        ),
+        // Visual phone-frame recommended screenshot mockups (sanitized dummy numbers)
+        RecommendedScreenshotExamples(provider: _provider),
         const SizedBox(height: 14),
 
         // Do / Don't Checklist
@@ -494,7 +487,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
               const SizedBox(height: 8),
               const _GuideChecklistRow(
                 ok: true,
-                text: 'Use Light Mode & standard font size so centavos (.99, .30) and [k/n] brackets stay crisp.',
+                text: 'Use Light Mode & standard font size so centavos (.99, .06, .33) and [k/n] tags stay crisp.',
               ),
               const _GuideChecklistRow(
                 ok: true,
@@ -506,7 +499,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
               ),
               const _GuideChecklistRow(
                 ok: false,
-                text: 'Never capture OTP codes, MPIN, passwords, or full card numbers — only bill lists.',
+                text: 'Never capture OTP codes, MPIN, passwords, or full card numbers — only bill & loan details.',
               ),
             ],
           ),
@@ -615,8 +608,8 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
                 const SizedBox(height: 8),
                 Text(
                   _screenshots.isEmpty
-                      ? 'Tap to select Bill Details & My Bills screenshots'
-                      : 'Add a second screenshot (${_screenshots.length}/2 attached)',
+                      ? 'Tap to select ${_provider == 'gloan' ? 'GLoan' : _provider == 'sloan' ? 'SLoan' : 'Bill Details & My Bills'} screenshots'
+                      : 'Add another screenshot (${_screenshots.length}/3 attached)',
                   style: tt.titleSmall,
                   textAlign: TextAlign.center,
                 ),
@@ -804,11 +797,15 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
     final scanned = _scanned!;
     final selectedItems = _reviewItems.where((i) => i.selected).toList();
     final selectedBills = _reviewBills.where((b) => b.selected).toList();
+    final selectedLoans = _reviewLoans.where((l) => l.selected).toList();
     final selectedItemsMonthly = roundPesos(
       selectedItems.fold<double>(0.0, (s, i) => s + i.monthlyAmount),
     );
     final selectedBillsTotal = roundPesos(
       selectedBills.where((b) => b.status != 'paid').fold<double>(0.0, (s, b) => s + b.billAmount),
+    );
+    final selectedLoansRemaining = roundPesos(
+      selectedLoans.fold<double>(0.0, (s, l) => s + l.remainingAmount),
     );
 
     return Column(
@@ -838,17 +835,25 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
                 label: 'Due Day',
                 value: '${formatOrdinalDay(scanned.billingDay)} / mo',
               ),
-              _ReviewStat(
-                label: 'Items (${selectedItems.length})',
-                value: '${formatPeso(selectedItemsMonthly, alwaysShowCentavos: true)}/mo',
-                valueColor: cs.primary,
-              ),
-              if (selectedBills.isNotEmpty)
+              if (selectedLoans.isNotEmpty)
                 _ReviewStat(
-                  label: 'Unpaid Bills (${selectedBills.length})',
-                  value: formatPeso(selectedBillsTotal, alwaysShowCentavos: true),
-                  valueColor: cs.tertiary,
+                  label: 'Loans (${selectedLoans.length})',
+                  value: '${formatPeso(selectedLoansRemaining, alwaysShowCentavos: true)} left',
+                  valueColor: cs.primary,
+                )
+              else ...[
+                _ReviewStat(
+                  label: 'Items (${selectedItems.length})',
+                  value: '${formatPeso(selectedItemsMonthly, alwaysShowCentavos: true)}/mo',
+                  valueColor: cs.primary,
                 ),
+                if (selectedBills.isNotEmpty)
+                  _ReviewStat(
+                    label: 'Unpaid Bills (${selectedBills.length})',
+                    value: formatPeso(selectedBillsTotal, alwaysShowCentavos: true),
+                    valueColor: cs.tertiary,
+                  ),
+              ],
             ],
           ),
         ),
@@ -872,7 +877,122 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
         ],
 
         const SizedBox(height: 12),
-        if (widget.targetLand == null) ...[
+        if (_reviewLoans.isNotEmpty) ...[
+          // Planet Destination Banner for SLoan / GLoan!
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: (_reviewLoans.first.provider == 'gloan'
+                      ? const Color(0xFF1A73E8)
+                      : cs.primary)
+                  .withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
+              border: Border.all(
+                color: (_reviewLoans.first.provider == 'gloan'
+                        ? const Color(0xFF1A73E8)
+                        : cs.primary)
+                    .withValues(alpha: 0.35),
+              ),
+            ),
+            child: Row(
+              children: [
+                Image.asset(
+                  planetStageAssetPath(_reviewLoans.first.provider, 3),
+                  width: 44,
+                  height: 44,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => const Icon(Icons.public, size: 32),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Planting onto ${planetDisplayName(_reviewLoans.first.provider)}',
+                        style: tt.titleSmall,
+                      ),
+                      Text(
+                        'Each loan becomes its own Land inside this Planet. Existing loans with the same Loan ID or Start Date will sync automatically (no duplicates).',
+                        style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text('Scanned Loans (${selectedLoans.length}/${_reviewLoans.length})', style: tt.titleSmall),
+          const SizedBox(height: 6),
+          for (var i = 0; i < _reviewLoans.length; i++)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
+                border: Border.all(color: cs.outlineVariant),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Checkbox(
+                    value: _reviewLoans[i].selected,
+                    visualDensity: VisualDensity.compact,
+                    onChanged: (v) => setState(() {
+                      _reviewLoans[i] = _reviewLoans[i].copyWith(selected: v ?? true);
+                    }),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(_reviewLoans[i].name, style: tt.titleSmall),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${_reviewLoans[i].lenderName}'
+                          '${_reviewLoans[i].startDate.isNotEmpty ? ' · Started ${formatMonthDayYear(_reviewLoans[i].startDate)}' : ''}'
+                          '${_reviewLoans[i].externalLoanId.isNotEmpty ? ' · ID ${_reviewLoans[i].externalLoanId}' : ''}',
+                          style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            Text(
+                              '${formatPeso(_reviewLoans[i].monthlyDue, alwaysShowCentavos: true)}/mo · Due ${formatOrdinalDay(_reviewLoans[i].billingDay)}',
+                              style: LoanOwnerTheme.monoSm(context, color: cs.primary),
+                            ),
+                            Text(
+                              '${_reviewLoans[i].paidInstallments}/${_reviewLoans[i].termMonths} paid',
+                              style: LoanOwnerTheme.monoSm(context, color: cs.secondary),
+                            ),
+                            if (_reviewLoans[i].interestRate > 0)
+                              Text(
+                                '${formatRate(_reviewLoans[i].interestRate)}/mo',
+                                style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+                              ),
+                            if (_reviewLoans[i].protectionFeeAmount > 0)
+                              Text(
+                                'Prot. ${formatPeso(_reviewLoans[i].protectionFeeAmount)}',
+                                style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Total ${formatPeso(_reviewLoans[i].totalPayable, alwaysShowCentavos: true)} · Paid ${formatPeso(_reviewLoans[i].paidAmount, alwaysShowCentavos: true)} · ${formatPeso(_reviewLoans[i].remainingAmount, alwaysShowCentavos: true)} left',
+                          style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ] else if (widget.targetLand == null) ...[
           TextField(
             controller: _landNameController,
             decoration: const InputDecoration(
@@ -895,8 +1015,8 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
           ),
         ],
 
-        // Monthly Bills section
-        if (_reviewBills.isNotEmpty) ...[
+        // Monthly Bills section (only shown when importing SPayLater bills directly)
+        if (_reviewLoans.isEmpty && _reviewBills.isNotEmpty) ...[
           const SizedBox(height: 8),
           Text('Monthly Bills (${selectedBills.length}/${_reviewBills.length})', style: tt.titleSmall),
           const SizedBox(height: 6),
@@ -1110,90 +1230,14 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
               label: Text(
                 _importing
                     ? 'Importing...'
-                    : 'Import ${selectedItems.length} Items & ${selectedBills.length} Bills',
+                    : selectedLoans.isNotEmpty
+                        ? 'Import ${selectedLoans.length} ${selectedLoans.length == 1 ? 'Loan' : 'Loans'} to ${planetDisplayName(selectedLoans.first.provider)}'
+                        : 'Import ${selectedItems.length} Items & ${selectedBills.length} Bills',
               ),
             ),
           ],
         ),
       ],
-    );
-  }
-}
-
-class _GuideScreenCard extends StatelessWidget {
-  const _GuideScreenCard({
-    required this.stepNumber,
-    required this.title,
-    required this.pathHint,
-    required this.bullets,
-    required this.icon,
-    required this.accent,
-  });
-
-  final String stepNumber;
-  final String title;
-  final String pathHint;
-  final List<String> bullets;
-  final IconData icon;
-  final Color accent;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
-        border: Border.all(color: cs.outlineVariant),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(icon, size: 14, color: accent),
-                    const SizedBox(width: 4),
-                    Text(stepNumber, style: tt.labelSmall?.copyWith(color: accent)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(title, style: tt.titleSmall),
-          const SizedBox(height: 2),
-          Text(
-            pathHint,
-            style: tt.labelSmall?.copyWith(color: cs.primary),
-          ),
-          const SizedBox(height: 8),
-          for (final b in bullets) ...[
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('• ', style: tt.bodySmall?.copyWith(color: accent)),
-                  Expanded(
-                    child: Text(b, style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
-      ),
     );
   }
 }

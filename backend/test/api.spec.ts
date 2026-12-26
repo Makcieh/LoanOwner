@@ -825,4 +825,206 @@ Due Date 15 Feb 2027
     expect(parsed.provider).toBe('spaylater');
     expect(parsed.bills[0].billAmount).toBe(6551.74);
   });
+
+  it('parses GLoan Breakdown & SLoan Outstanding/Loan Details into GLoan & SLoan Planets without duplicates', async () => {
+    const signup = await apiFetch('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ fullName: 'Planet Captain', email: 'planet@loanowner.app', password: 'password123' }),
+    });
+    const { token } = (await signup.json()) as { token: string };
+
+    // 1. Parse & import real GLoan account text
+    const gloanText = `
+GLoan
+Loan Account ID
+UQQO1864
+Lender
+Fuse Financing Inc.
+Interest Rate
+4.59%
+Loan Due on December 29, 2026
+₱314.06
+Breakdown of Charges
+Principal Amount PHP 163.26
+Interest Due 150.80
+Penalties Due 0.00
+Previous Balance 0.00
+Total Amount Due ₱314.06
+Amount Paid
+₱0.00 out of 2,827.70
+Payment Schedule
+0 of 9 paid. Pay now!
+`;
+    const parseGLoan = await apiFetch(
+      '/api/scanner/parse-bill',
+      { method: 'POST', body: JSON.stringify({ providerHint: 'gloan', rawText: gloanText }) },
+      token
+    );
+    expect(parseGLoan.status).toBe(200);
+    const gloanParsed = (await parseGLoan.json()) as {
+      result: {
+        provider: string;
+        loans: Array<{
+          provider: string;
+          name: string;
+          externalLoanId: string;
+          lenderName: string;
+          totalPayable: number;
+          monthlyDue: number;
+          termMonths: number;
+          bills: Array<{ dueDate: string; billAmount: number; status: string }>;
+        }>;
+      };
+    };
+    expect(gloanParsed.result.provider).toBe('gloan');
+    expect(gloanParsed.result.loans).toHaveLength(1);
+    expect(gloanParsed.result.loans[0].externalLoanId).toBe('UQQO1864');
+    expect(gloanParsed.result.loans[0].totalPayable).toBe(2827.7);
+    expect(gloanParsed.result.loans[0].monthlyDue).toBe(314.06);
+    expect(gloanParsed.result.loans[0].termMonths).toBe(9);
+    expect(gloanParsed.result.loans[0].bills).toHaveLength(9);
+
+    const importGLoan = await apiFetch(
+      '/api/lands/import-bill',
+      {
+        method: 'POST',
+        body: JSON.stringify({ provider: 'gloan', billingDay: 29, loans: gloanParsed.result.loans }),
+      },
+      token
+    );
+    expect(importGLoan.status).toBe(201);
+    const impG = (await importGLoan.json()) as {
+      planetType: string;
+      land: { planetType: string; externalLoanId: string; totalAmount: number; bills: unknown[] };
+    };
+    expect(impG.planetType).toBe('gloan');
+    expect(impG.land.planetType).toBe('gloan');
+    expect(impG.land.externalLoanId).toBe('UQQO1864');
+    expect(impG.land.totalAmount).toBe(2827.7);
+    expect(impG.land.bills).toHaveLength(9);
+
+    // 2. Parse & import SLoan Outstanding Loans (3 separate loans onto SLoan Planet!)
+    const sloanListText = `
+Outstanding Loans
+Withdraw Date: 24 May 2026
+₱9,500
+₱1,280.91 due on every 24th
+5/12 unpaid
+Withdraw Date: 04 Aug 2026
+₱10,000
+₱1,248.33 due on every 4th
+8/12 unpaid
+Withdraw Date: 08 Aug 2026
+₱6,600
+₱823.90 due on every 8th
+8/12 unpaid
+`;
+    const parseList = await apiFetch(
+      '/api/scanner/parse-bill',
+      { method: 'POST', body: JSON.stringify({ providerHint: 'sloan', rawText: sloanListText }) },
+      token
+    );
+    const listJson = (await parseList.json()) as { result: { loans: Array<{ name: string; paidInstallments: number }> } };
+    expect(listJson.result.loans).toHaveLength(3);
+    expect(listJson.result.loans[0].paidInstallments).toBe(7);
+
+    const importList = await apiFetch(
+      '/api/lands/import-bill',
+      { method: 'POST', body: JSON.stringify({ provider: 'sloan', loans: listJson.result.loans }) },
+      token
+    );
+    expect(importList.status).toBe(201);
+    const impListJson = (await importList.json()) as { createdCount: number; lands: Array<{ planetType: string; stage: number }> };
+    expect(impListJson.createdCount).toBe(3);
+    expect(impListJson.lands.every((l) => l.planetType === 'sloan')).toBe(true);
+    expect(impListJson.lands[0].stage).toBe(3); // 7/12 already paid -> Stage 3 Growing!
+
+    // 3. Re-scan detailed SLoan scrolling Loan Details for the May 24 ₱9,500 loan -> syncs existing land without duplicating!
+    const sloanDetailsText = `
+Loan Details
+₱9,500
+Total loan amount
+Start Date 24 May 2026
+Loan Tenure 12 months
+Total Interest Amount ₱5,642.89
+Monthly Interest Rate 4.95%
+Total Fee for Loan Protection ₱228.00
+Monthly Fee for Loan Protection % 0.20%
+Loan ID 2169762811213935663
+Monthly Repayment Details
+12/12, ₱1,280.88
+Due Date: 24 May 2027
+Unpaid
+11/12, ₱1,280.91
+Due Date: 24 Apr 2027
+Unpaid
+10/12, ₱1,280.91
+Due Date: 24 Mar 2027
+Unpaid
+9/12, ₱1,280.91
+Due Date: 24 Feb 2027
+Unpaid
+8/12, ₱1,280.91
+Due Date: 24 Jan 2027
+Unpaid
+7/12, ₱1,344.96
+Due Date: 24 Dec 2026
+Paid
+6/12, ₱1,344.96
+Due Date: 24 Nov 2026
+Paid
+5/12, ₱1,280.91
+Due Date: 24 Oct 2026
+Paid
+4/12, ₱1,280.91
+Due Date: 24 Sep 2026
+Paid
+3/12, ₱1,344.96
+Due Date: 24 Aug 2026
+Paid
+2/12, ₱1,344.96
+Due Date: 24 Jul 2026
+Paid
+1/12, ₱1,216.86
+Due Date: 24 Jun 2026
+Paid
+`;
+    const parseDetail = await apiFetch(
+      '/api/scanner/parse-bill',
+      { method: 'POST', body: JSON.stringify({ providerHint: 'sloan', rawText: sloanDetailsText }) },
+      token
+    );
+    const detailParsed = (await parseDetail.json()) as {
+      result: { loans: Array<{ externalLoanId: string; protectionFeeAmount: number; paidInstallments: number }> };
+    };
+    expect(detailParsed.result.loans).toHaveLength(1);
+    expect(detailParsed.result.loans[0].externalLoanId).toBe('2169762811213935663');
+    expect(detailParsed.result.loans[0].protectionFeeAmount).toBe(228);
+    expect(detailParsed.result.loans[0].paidInstallments).toBe(7);
+
+    const syncDetail = await apiFetch(
+      '/api/lands/import-bill',
+      { method: 'POST', body: JSON.stringify({ provider: 'sloan', loans: detailParsed.result.loans }) },
+      token
+    );
+    expect(syncDetail.status).toBe(200); // Updated existing instead of creating 4th loan!
+    const syncJson = (await syncDetail.json()) as {
+      createdCount: number;
+      updatedCount: number;
+      land: { externalLoanId: string; interestRate: number; protectionFeeAmount: number; stage: number };
+    };
+    expect(syncJson.createdCount).toBe(0);
+    expect(syncJson.updatedCount).toBe(1);
+    expect(syncJson.land.externalLoanId).toBe('2169762811213935663');
+    expect(syncJson.land.interestRate).toBe(4.95);
+    expect(syncJson.land.protectionFeeAmount).toBe(228);
+    expect(syncJson.land.stage).toBe(3);
+
+    // Total lands should be 4 (1 GLoan + 3 SLoan, zero duplicates)
+    const allRes = await apiFetch('/api/lands', {}, token);
+    const allJson = (await allRes.json()) as { lands: Array<{ planetType: string }> };
+    expect(allJson.lands).toHaveLength(4);
+    expect(allJson.lands.filter((l) => l.planetType === 'sloan')).toHaveLength(3);
+    expect(allJson.lands.filter((l) => l.planetType === 'gloan')).toHaveLength(1);
+  }, 15000);
 });

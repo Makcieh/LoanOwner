@@ -16,8 +16,18 @@ import {
 } from '../utils/gamification';
 
 const structureTypeEnum = z.enum(['farm', 'house', 'hotel', 'orchard', 'spaylater']);
+const planetTypeEnum = z.enum(['', 'sloan', 'gloan']);
 const pesoPositive = z.number().positive().transform(roundPesos);
 const pesoNonNegative = z.number().nonnegative().transform(roundPesos);
+
+function inferPlanetType(planType: string, name: string, explicit?: string): '' | 'sloan' | 'gloan' {
+  if (explicit === 'sloan' || explicit === 'gloan') return explicit;
+  if (planType !== 'loan') return '';
+  const lower = name.toLowerCase();
+  if (/\bgloan\b|\bg-loan\b|fuse financing/.test(lower)) return 'gloan';
+  if (/\bsloan\b|\bs-loan\b/.test(lower)) return 'sloan';
+  return '';
+}
 
 const productInputSchema = z.object({
   name: z.string().trim().min(1, 'Product name is required').max(120),
@@ -48,6 +58,28 @@ const billInputSchema = z.object({
   note: z.string().trim().max(200).default(''),
 });
 
+const loanImportSchema = z.object({
+  provider: z.enum(['sloan', 'gloan']),
+  name: z.string().trim().min(1).max(80),
+  externalLoanId: z.string().trim().max(60).default(''),
+  lenderName: z.string().trim().max(80).default(''),
+  startDate: z.string().trim().max(30).default(''),
+  principalAmount: pesoPositive,
+  totalPayable: pesoPositive,
+  paidAmount: pesoNonNegative.default(0),
+  monthlyDue: pesoPositive,
+  termMonths: z.number().int().min(1).max(120).default(1),
+  paidInstallments: z.number().int().min(0).max(120).default(0),
+  billingDay: z.number().int().min(1).max(31).default(15),
+  interestRate: z.number().min(0).max(100).default(0),
+  protectionFeeRate: z.number().min(0).max(100).default(0),
+  protectionFeeAmount: pesoNonNegative.default(0),
+  penaltiesAmount: pesoNonNegative.default(0),
+  nextDueDate: z.string().trim().min(10).max(30),
+  structureType: structureTypeEnum.optional(),
+  bills: z.array(billInputSchema).max(120).default([]),
+});
+
 const importBillSchema = z.object({
   landId: z.string().trim().min(1).optional(),
   landName: z.string().trim().min(1).max(80).optional(),
@@ -55,7 +87,8 @@ const importBillSchema = z.object({
   billingDay: z.number().int().min(1).max(31).default(15),
   replaceExisting: z.boolean().default(false),
   items: z.array(productInputSchema).max(200).default([]),
-  bills: z.array(billInputSchema).max(60).default([]),
+  bills: z.array(billInputSchema).max(120).default([]),
+  loans: z.array(loanImportSchema).max(30).default([]),
 });
 
 const createLandSchema = z.object({
@@ -63,6 +96,13 @@ const createLandSchema = z.object({
   purpose: z.string().trim().min(1).max(100).default('General Loan'),
   category: z.enum(['my_lands', 'shared', 'savings']).default('my_lands'),
   planType: z.enum(['loan', 'spaylater', 'savings']).optional(),
+  planetType: planetTypeEnum.optional(),
+  externalLoanId: z.string().trim().max(60).default(''),
+  lenderName: z.string().trim().max(80).default(''),
+  startDate: z.string().trim().max(30).default(''),
+  protectionFeeRate: z.number().min(0).max(100).default(0),
+  protectionFeeAmount: pesoNonNegative.default(0),
+  penaltiesAmount: pesoNonNegative.default(0),
   structureType: structureTypeEnum.default('farm'),
   totalAmount: pesoPositive,
   principalAmount: pesoNonNegative.optional(),
@@ -96,6 +136,13 @@ const updateLandSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   purpose: z.string().trim().min(1).max(100).optional(),
   planType: z.enum(['loan', 'spaylater', 'savings']).optional(),
+  planetType: planetTypeEnum.optional(),
+  externalLoanId: z.string().trim().max(60).optional(),
+  lenderName: z.string().trim().max(80).optional(),
+  startDate: z.string().trim().max(30).optional(),
+  protectionFeeRate: z.number().min(0).max(100).optional(),
+  protectionFeeAmount: pesoNonNegative.optional(),
+  penaltiesAmount: pesoNonNegative.optional(),
   totalAmount: pesoPositive.optional(),
   principalAmount: pesoNonNegative.optional(),
   termMonths: z.number().int().min(1).max(120).optional(),
@@ -127,6 +174,13 @@ interface LandRow {
   purpose: string;
   category: string;
   plan_type: string;
+  planet_type: string;
+  external_loan_id: string;
+  lender_name: string;
+  start_date: string;
+  protection_fee_rate: number;
+  protection_fee_amount: number;
+  penalties_amount: number;
   structure_type: string;
   total_amount: number;
   principal_amount: number;
@@ -489,15 +543,21 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
   });
 
   const billsTotalSum = roundPesos(projectedBills.reduce((s, b) => s + b.billAmount, 0));
+  const billsPaidSum = roundPesos(
+    projectedBills.reduce((s, b) => s + (b.status === 'paid' ? b.billAmount : b.paidAmount), 0)
+  );
   const useBillsTotals = storedBills.length > 0 && billsTotalSum > 0;
   const nextTotal = roundPesos(Math.max(0.01, useBillsTotals ? billsTotalSum : totalSum));
-  const nextPrincipal = roundPesos(Math.max(0.01, principalSum > 0 ? principalSum : nextTotal));
-  const nextPaid = roundPesos(Math.min(land.paid_amount, nextTotal));
+  const nextPrincipal = roundPesos(
+    Math.max(0.01, principalSum > 0 ? principalSum : land.principal_amount > 0 ? land.principal_amount : nextTotal)
+  );
+  const nextPaid = roundPesos(Math.min(nextTotal, Math.max(land.paid_amount, billsPaidSum)));
+  const nextZeroInterest = products.length > 0 ? (allZeroInterest ? 1 : 0) : land.is_zero_interest;
   const nextUnpaidBill = projectedBills.find((b) => b.status !== 'paid');
   const nextMonthly = roundPesos(
     nextUnpaidBill && nextUnpaidBill.remainingAmount > 0
       ? Math.min(nextTotal, nextUnpaidBill.remainingAmount)
-      : Math.min(nextTotal, Math.max(0.01, monthlySum || nextTotal))
+      : Math.min(nextTotal, Math.max(0.01, monthlySum || land.monthly_due || nextTotal))
   );
   const effectiveTerm = Math.max(maxTerm, projectedBills.length || 1);
   const nextDue = resolveNextUnpaidDueDate({
@@ -614,7 +674,7 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
         nextPaid,
         effectiveTerm,
         nextMonthly,
-        allZeroInterest ? 1 : 0,
+        nextZeroInterest,
         shippingSum,
         voucherSum,
         nextDue,
@@ -632,7 +692,9 @@ export async function loadEnrichedLands(db: D1Database, userId: string) {
   const [landsRes, ownersRes, productsRes, billsRes] = await Promise.all([
     db
       .prepare(
-        `SELECT id, user_id, name, purpose, category, plan_type, structure_type, total_amount, principal_amount,
+        `SELECT id, user_id, name, purpose, category, plan_type, planet_type, external_loan_id,
+                lender_name, start_date, protection_fee_rate, protection_fee_amount, penalties_amount,
+                structure_type, total_amount, principal_amount,
                 paid_amount, term_months, monthly_due, interest_rate, processing_fee_rate, processing_fee_mode,
                 billing_day, is_zero_interest, shipping_fee, voucher_discount, shop_name, late_fee_rate,
                 monthly_due_override, due_date, first_due_date, created_at, updated_at
@@ -780,12 +842,20 @@ export async function loadEnrichedLands(db: D1Database, userId: string) {
     const overdueBillsCount = overdueBills.length;
     const overdueAmount = roundPesos(overdueBills.reduce((s, b) => s + b.remainingAmount, 0));
 
+    const planetType = inferPlanetType(planType, land.name, land.planet_type);
     return {
       id: land.id,
       name: land.name,
       purpose: land.purpose,
       category: land.category,
       planType,
+      planetType,
+      externalLoanId: land.external_loan_id || '',
+      lenderName: land.lender_name || (planetType === 'gloan' ? 'Fuse Financing Inc.' : planetType === 'sloan' ? 'Shopee SLoan' : ''),
+      startDate: land.start_date || '',
+      protectionFeeRate: land.protection_fee_rate || 0,
+      protectionFeeAmount: roundPesos(land.protection_fee_amount || 0),
+      penaltiesAmount: roundPesos(land.penalties_amount || 0),
       structureType: planType === 'spaylater' ? 'spaylater' : land.structure_type,
       totalAmount,
       principalAmount: roundPesos(land.principal_amount > 0 ? land.principal_amount : totalAmount),
@@ -1134,16 +1204,22 @@ landRoutes.post('/', async (c) => {
       : ownersToInsert.length > 1
         ? 'shared'
         : 'my_lands';
+  const resolvedPlanetType = inferPlanetType(planType, data.name, data.planetType);
+  const resolvedLenderName =
+    data.lenderName ||
+    (resolvedPlanetType === 'gloan' ? 'Fuse Financing Inc.' : resolvedPlanetType === 'sloan' ? 'Shopee SLoan' : '');
 
   const statements: D1PreparedStatement[] = [
     c.env.DB.prepare(
       `INSERT INTO lands (
-         id, user_id, name, purpose, category, plan_type, structure_type, total_amount, principal_amount,
+         id, user_id, name, purpose, category, plan_type, planet_type, external_loan_id, lender_name,
+         start_date, protection_fee_rate, protection_fee_amount, penalties_amount, structure_type,
+         total_amount, principal_amount,
          paid_amount, term_months, monthly_due, interest_rate, processing_fee_rate, processing_fee_mode,
          billing_day, is_zero_interest, shipping_fee, voucher_discount, shop_name, late_fee_rate,
          monthly_due_override, due_date, first_due_date, created_at, updated_at
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       landId,
       userId,
@@ -1151,6 +1227,13 @@ landRoutes.post('/', async (c) => {
       data.purpose,
       resolvedCategory,
       planType,
+      resolvedPlanetType,
+      data.externalLoanId,
+      resolvedLenderName,
+      data.startDate,
+      data.protectionFeeRate,
+      data.protectionFeeAmount,
+      data.penaltiesAmount,
       structureType,
       data.totalAmount,
       principalAmount,
@@ -1223,12 +1306,217 @@ landRoutes.post('/import-bill', async (c) => {
   }
 
   const data = parsed.data;
-  if (data.items.length === 0 && data.bills.length === 0) {
-    return c.json({ error: 'Provide at least one installment item or monthly bill to import.' }, 400);
+  if (data.items.length === 0 && data.bills.length === 0 && data.loans.length === 0) {
+    return c.json({ error: 'Provide at least one installment item, monthly bill, or loan to import.' }, 400);
   }
 
   const caretakersInfo = await getUserCaretakersMap(c.env.DB, userId);
   const selfId = caretakersInfo.self?.id ?? null;
+
+  // Dedicated SLoan / GLoan Planet multi-loan import with duplicate-safe sync & already-paid credit
+  if (data.loans.length > 0) {
+    const now = new Date().toISOString();
+    const existingRes = await c.env.DB.prepare(`SELECT * FROM lands WHERE user_id = ?`).bind(userId).all<LandRow>();
+    const existingLands = existingRes.results;
+    const importedIds: string[] = [];
+    let createdCount = 0;
+    let updatedCount = 0;
+
+    for (const loan of data.loans) {
+      const planetType = loan.provider; // 'sloan' | 'gloan'
+      const defaultStructure = loan.structureType ?? (planetType === 'gloan' ? 'hotel' : 'farm');
+
+      // Find existing loan land to sync instead of duplicating
+      let matched: LandRow | undefined;
+      if (data.landId && data.loans.length === 1) {
+        matched = existingLands.find((l) => l.id === data.landId);
+      }
+      if (!matched && loan.externalLoanId) {
+        matched = existingLands.find(
+          (l) => l.external_loan_id && l.external_loan_id.toLowerCase() === loan.externalLoanId.toLowerCase()
+        );
+      }
+      if (!matched && loan.startDate) {
+        matched = existingLands.find(
+          (l) =>
+            inferPlanetType(l.plan_type, l.name, l.planet_type) === planetType &&
+            l.start_date === loan.startDate &&
+            Math.abs(l.principal_amount - loan.principalAmount) < 1
+        );
+      }
+
+      const sortedBills = [...loan.bills].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+      const billsTotal = roundPesos(sortedBills.reduce((s, b) => s + b.billAmount, 0));
+      const billsPaid = roundPesos(
+        sortedBills.reduce((s, b) => s + (b.status === 'paid' ? b.billAmount : b.paidAmount), 0)
+      );
+      const totalPayable = roundPesos(Math.max(0.01, billsTotal > 0 ? billsTotal : loan.totalPayable));
+      const seededPaid = roundPesos(Math.min(totalPayable, Math.max(loan.paidAmount, billsPaid)));
+      const firstDue = sortedBills[0]?.dueDate.slice(0, 10) ?? loan.nextDueDate.slice(0, 10);
+      const nextUnpaid = sortedBills.find((b) => b.status !== 'paid');
+      const nextDue = nextUnpaid?.dueDate.slice(0, 10) ?? loan.nextDueDate.slice(0, 10);
+      const nextMonthly = roundPesos(nextUnpaid?.billAmount ?? loan.monthlyDue);
+      const termMonths = Math.max(loan.termMonths, sortedBills.length || 1);
+
+      const statements: D1PreparedStatement[] = [];
+      let landId = matched?.id ?? crypto.randomUUID();
+
+      if (!matched) {
+        createdCount++;
+        statements.push(
+          c.env.DB.prepare(
+            `INSERT INTO lands (
+               id, user_id, name, purpose, category, plan_type, planet_type, external_loan_id, lender_name,
+               start_date, protection_fee_rate, protection_fee_amount, penalties_amount, structure_type,
+               total_amount, principal_amount, paid_amount, term_months, monthly_due, interest_rate,
+               processing_fee_rate, processing_fee_mode, billing_day, is_zero_interest, shipping_fee,
+               voucher_discount, shop_name, late_fee_rate, monthly_due_override, due_date, first_due_date,
+               created_at, updated_at
+             )
+             VALUES (?, ?, ?, ?, 'my_lands', 'loan', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'none', ?, 0, 0, 0, '', 0, 1, ?, ?, ?, ?)`
+          ).bind(
+            landId,
+            userId,
+            loan.name,
+            planetType === 'gloan' ? 'GCash GLoan' : 'Shopee SLoan',
+            planetType,
+            loan.externalLoanId,
+            loan.lenderName || (planetType === 'gloan' ? 'Fuse Financing Inc.' : 'Shopee SLoan'),
+            loan.startDate,
+            loan.protectionFeeRate,
+            loan.protectionFeeAmount,
+            loan.penaltiesAmount,
+            defaultStructure,
+            totalPayable,
+            loan.principalAmount,
+            seededPaid,
+            termMonths,
+            nextMonthly,
+            loan.interestRate,
+            loan.billingDay,
+            nextDue,
+            firstDue,
+            now,
+            now
+          )
+        );
+        if (selfId) {
+          statements.push(
+            c.env.DB.prepare(
+              `INSERT OR IGNORE INTO land_owners (id, land_id, caretaker_id, share_amount, paid_amount, role_label)
+               VALUES (?, ?, ?, ?, ?, 'Primary Caretaker')`
+            ).bind(crypto.randomUUID(), landId, selfId, totalPayable, seededPaid)
+          );
+        }
+      } else {
+        updatedCount++;
+        const nextPaid = roundPesos(Math.min(totalPayable, Math.max(matched.paid_amount, seededPaid)));
+        statements.push(
+          c.env.DB.prepare(
+            `UPDATE lands
+             SET name = ?, planet_type = ?, external_loan_id = CASE WHEN ? != '' THEN ? ELSE external_loan_id END,
+                 lender_name = CASE WHEN ? != '' THEN ? ELSE lender_name END,
+                 start_date = CASE WHEN ? != '' THEN ? ELSE start_date END,
+                 protection_fee_rate = CASE WHEN ? > 0 THEN ? ELSE protection_fee_rate END,
+                 protection_fee_amount = CASE WHEN ? > 0 THEN ? ELSE protection_fee_amount END,
+                 penalties_amount = ?,
+                 total_amount = ?, principal_amount = ?, paid_amount = ?, term_months = ?,
+                 monthly_due = ?, interest_rate = CASE WHEN ? > 0 THEN ? ELSE interest_rate END,
+                 billing_day = ?, due_date = ?, first_due_date = ?, updated_at = ?
+             WHERE id = ? AND user_id = ?`
+          ).bind(
+            loan.name,
+            planetType,
+            loan.externalLoanId,
+            loan.externalLoanId,
+            loan.lenderName,
+            loan.lenderName,
+            loan.startDate,
+            loan.startDate,
+            loan.protectionFeeRate,
+            loan.protectionFeeRate,
+            loan.protectionFeeAmount,
+            loan.protectionFeeAmount,
+            loan.penaltiesAmount,
+            totalPayable,
+            loan.principalAmount,
+            nextPaid,
+            termMonths,
+            nextMonthly,
+            loan.interestRate,
+            loan.interestRate,
+            loan.billingDay,
+            nextDue,
+            firstDue,
+            now,
+            landId,
+            userId
+          )
+        );
+        if (selfId) {
+          statements.push(
+            c.env.DB.prepare(
+              `UPDATE land_owners SET share_amount = ?, paid_amount = MAX(paid_amount, ?) WHERE land_id = ? AND caretaker_id = ?`
+            ).bind(totalPayable, nextPaid, landId, selfId)
+          );
+        }
+        if (sortedBills.length > 0) {
+          statements.push(c.env.DB.prepare(`DELETE FROM land_bills WHERE land_id = ?`).bind(landId));
+        }
+      }
+
+      for (const bill of sortedBills) {
+        statements.push(
+          buildUpsertBillStmt(
+            c.env.DB,
+            landId,
+            'loan',
+            {
+              ...bill,
+              paidAmount: bill.status === 'paid' ? bill.billAmount : bill.paidAmount,
+            },
+            now
+          )
+        );
+      }
+
+      await c.env.DB.batch(statements);
+      importedIds.push(landId);
+    }
+
+    if (createdCount > 0) {
+      await c.env.DB.prepare(
+        `UPDATE quests
+         SET current_progress = MIN(target_progress, current_progress + ?),
+             status = CASE WHEN current_progress + ? >= target_progress THEN 'ready' ELSE 'active' END,
+             due_label = CASE WHEN current_progress + ? >= target_progress THEN 'Ready to claim' ELSE due_label END,
+             action_label = CASE WHEN current_progress + ? >= target_progress THEN 'Claim XP' ELSE action_label END
+         WHERE user_id = ? AND progress_unit = 'lands' AND status = 'active'`
+      )
+        .bind(createdCount, createdCount, createdCount, createdCount, userId)
+        .run();
+    }
+
+    const allLands = await loadEnrichedLands(c.env.DB, userId);
+    const importedLands = importedIds
+      .map((id) => allLands.find((l) => l.id === id))
+      .filter((l): l is NonNullable<typeof l> => Boolean(l));
+
+    return c.json(
+      {
+        land: importedLands[0] ?? null,
+        lands: importedLands,
+        createdNewLand: createdCount > 0,
+        createdCount,
+        updatedCount,
+        planetType: data.loans[0].provider,
+        importedItemsCount: 0,
+        importedBillsCount: data.loans.reduce((s, l) => s + l.bills.length, 0),
+      },
+      createdCount > 0 ? 201 : 200
+    );
+  }
+
   for (const item of data.items) {
     if (item.caretakerId && !caretakersInfo.map.has(item.caretakerId)) {
       return c.json({ error: 'One or more item caretakers were not found' }, 404);
@@ -1593,10 +1881,14 @@ landRoutes.patch('/:id', async (c) => {
   const ownerCount = ownerCountRes?.cnt ?? 1;
   const nextCategory =
     nextPlanType === 'savings' ? 'savings' : ownerCount > 1 ? 'shared' : 'my_lands';
+  const nextPlanetType = inferPlanetType(nextPlanType, d.name ?? existing.name, d.planetType ?? existing.planet_type);
 
   await c.env.DB.prepare(
     `UPDATE lands
-     SET name = ?, purpose = ?, category = ?, plan_type = ?, total_amount = ?, principal_amount = ?,
+     SET name = ?, purpose = ?, category = ?, plan_type = ?, planet_type = ?,
+         external_loan_id = ?, lender_name = ?, start_date = ?,
+         protection_fee_rate = ?, protection_fee_amount = ?, penalties_amount = ?,
+         total_amount = ?, principal_amount = ?,
          paid_amount = ?, term_months = ?, monthly_due = ?, interest_rate = ?, processing_fee_rate = ?,
          processing_fee_mode = ?, billing_day = ?, is_zero_interest = ?, shipping_fee = ?,
          voucher_discount = ?, shop_name = ?, late_fee_rate = ?, monthly_due_override = ?,
@@ -1608,6 +1900,13 @@ landRoutes.patch('/:id', async (c) => {
       d.purpose ?? existing.purpose,
       nextCategory,
       nextPlanType,
+      nextPlanetType,
+      d.externalLoanId ?? existing.external_loan_id,
+      d.lenderName ?? existing.lender_name,
+      d.startDate ?? existing.start_date,
+      d.protectionFeeRate ?? existing.protection_fee_rate,
+      d.protectionFeeAmount ?? existing.protection_fee_amount,
+      d.penaltiesAmount ?? existing.penalties_amount,
       nextTotal,
       nextPrincipal,
       nextPaid,

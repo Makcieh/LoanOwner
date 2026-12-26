@@ -542,9 +542,17 @@ class DemoWorldStore {
     required String purpose,
     required String category,
     String? planType,
+    String? planetType,
+    String externalLoanId = '',
+    String lenderName = '',
+    String startDate = '',
+    double protectionFeeRate = 0,
+    double protectionFeeAmount = 0,
+    double penaltiesAmount = 0,
     required String structureType,
     required double totalAmount,
     double? principalAmount,
+    double initialPaidAmount = 0,
     int? termMonths,
     double? monthlyDue,
     double interestRate = 0,
@@ -713,19 +721,40 @@ class DemoWorldStore {
             ? 'shared'
             : 'my_lands';
 
+    final resolvedPlanet = inferPlanetType(resolvedPlanType, name.trim(), planetType);
+    final resolvedLender = lenderName.trim().isNotEmpty
+        ? lenderName.trim()
+        : (resolvedPlanet == 'gloan'
+            ? 'Fuse Financing Inc.'
+            : resolvedPlanet == 'sloan'
+                ? 'Shopee SLoan'
+                : '');
+    final billsPaidSum = roundPesos(
+      bills.fold<double>(0.0, (s, b) => s + (b.isPaid ? b.billAmount : b.paidAmount)),
+    );
+    final seededPaid = roundPesos(math.min(safeTotal, math.max(initialPaidAmount, billsPaidSum)));
+    final stageSnap = StageSnapshot.compute(seededPaid, safeTotal);
+
     var plot = LandPlot(
       id: _nextId('land'),
       name: name.trim(),
       purpose: purpose.trim(),
       category: resolvedCategory,
       planType: resolvedPlanType,
+      planetType: resolvedPlanet,
+      externalLoanId: externalLoanId.trim(),
+      lenderName: resolvedLender,
+      startDate: startDate.trim(),
+      protectionFeeRate: protectionFeeRate,
+      protectionFeeAmount: roundPesos(protectionFeeAmount),
+      penaltiesAmount: roundPesos(penaltiesAmount),
       structureType: resolvedStructure,
       totalAmount: safeTotal,
       principalAmount: resolvedPrincipal,
-      paidAmount: 0,
-      remainingAmount: safeTotal,
+      paidAmount: seededPaid,
+      remainingAmount: roundPesos(math.max(0.0, safeTotal - seededPaid)),
       termMonths: resolvedTerm,
-      paidInstallments: 0,
+      paidInstallments: bills.where((b) => b.isPaid).length,
       monthlyDue: resolvedMonthly,
       interestRate: interestRate,
       processingFeeRate: processingFeeRate,
@@ -748,16 +777,18 @@ class DemoWorldStore {
               ),
             )
           : null,
-      stage: 1,
-      stageLabel: 'Poor',
-      progressPercent: 0,
-      level: 1,
-      owners: initialOwners,
+      stage: stageSnap.stage,
+      stageLabel: stageSnap.label,
+      progressPercent: stageSnap.percent,
+      level: stageSnap.level,
+      owners: seededPaid > 0 && initialOwners.length == 1
+          ? [initialOwners.first.copyWith(paidAmount: seededPaid)]
+          : initialOwners,
       products: normalizedProducts,
       bills: bills,
     );
 
-    if (hasExplicitProductTotals || bills.isNotEmpty || resolvedPlanType == 'spaylater') {
+    if (hasExplicitProductTotals || (bills.isNotEmpty && resolvedPlanType == 'spaylater') || resolvedPlanType == 'spaylater') {
       plot = _recalculateLandFromProducts(plot);
     }
 
@@ -776,7 +807,124 @@ class DemoWorldStore {
     bool replaceExisting = false,
     required List<LandProduct> items,
     required List<MonthlyBill> bills,
+    List<ScannedLoanSummary> loans = const [],
   }) {
+    if (loans.isNotEmpty) {
+      LandPlot? lastImported;
+      for (final loan in loans) {
+        final planetType = loan.provider;
+        final defaultStructure = planetType == 'gloan' ? 'hotel' : 'farm';
+        var existingIdx = (landId != null && loans.length == 1)
+            ? lands.indexWhere((l) => l.id == landId)
+            : -1;
+        if (existingIdx == -1 && loan.externalLoanId.isNotEmpty) {
+          existingIdx = lands.indexWhere(
+            (l) =>
+                l.externalLoanId.isNotEmpty &&
+                l.externalLoanId.toLowerCase() == loan.externalLoanId.toLowerCase(),
+          );
+        }
+        if (existingIdx == -1 && loan.startDate.isNotEmpty) {
+          existingIdx = lands.indexWhere(
+            (l) =>
+                l.effectivePlanetType == planetType &&
+                l.startDate == loan.startDate &&
+                (l.effectivePrincipal - loan.principalAmount).abs() < 1.0,
+          );
+        }
+
+        final sortedBills = loan.bills
+            .map(
+              (b) => MonthlyBill(
+                id: _nextId('bill'),
+                billMonth: b.billMonth,
+                monthLabel: b.monthLabel,
+                cycleLabel: b.cycleLabel,
+                dueDate: b.dueDate,
+                dueDateLabel: InstallmentCalculator.formatShortDateWithYear(b.dueDate),
+                billAmount: b.billAmount,
+                paidAmount: b.status == 'paid' ? b.billAmount : 0.0,
+                remainingAmount: b.status == 'paid' ? 0.0 : b.billAmount,
+                status: b.status,
+                isManualOverride: true,
+              ),
+            )
+            .toList()
+          ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
+
+        final billsTotal = roundPesos(sortedBills.fold<double>(0.0, (s, b) => s + b.billAmount));
+        final billsPaid = roundPesos(
+          sortedBills.fold<double>(0.0, (s, b) => s + (b.isPaid ? b.billAmount : b.paidAmount)),
+        );
+        final totalPayable = roundPesos(math.max(0.01, billsTotal > 0 ? billsTotal : loan.totalPayable));
+        final seededPaid = roundPesos(math.min(totalPayable, math.max(loan.paidAmount, billsPaid)));
+        final nextUnpaid = sortedBills.where((b) => !b.isPaid).firstOrNull;
+        final nextDue = nextUnpaid?.dueDate ?? loan.nextDueDate;
+        final nextMonthly = roundPesos(nextUnpaid?.billAmount ?? loan.monthlyDue);
+        final termMonths = math.max(loan.termMonths, sortedBills.isEmpty ? 1 : sortedBills.length);
+
+        if (existingIdx == -1) {
+          lastImported = createLand(
+            name: loan.name,
+            purpose: planetType == 'gloan' ? 'GCash GLoan' : 'Shopee SLoan',
+            category: 'my_lands',
+            planType: 'loan',
+            planetType: planetType,
+            externalLoanId: loan.externalLoanId,
+            lenderName: loan.lenderName,
+            startDate: loan.startDate,
+            protectionFeeRate: loan.protectionFeeRate,
+            protectionFeeAmount: loan.protectionFeeAmount,
+            penaltiesAmount: loan.penaltiesAmount,
+            structureType: defaultStructure,
+            totalAmount: totalPayable,
+            principalAmount: loan.principalAmount,
+            initialPaidAmount: seededPaid,
+            termMonths: termMonths,
+            monthlyDue: nextMonthly,
+            interestRate: loan.interestRate,
+            billingDay: loan.billingDay,
+            monthlyDueOverride: true,
+            dueDate: nextDue,
+            products: const [],
+            bills: sortedBills,
+            owners: const [],
+          );
+        } else {
+          final existing = lands[existingIdx];
+          final nextPaid = roundPesos(math.min(totalPayable, math.max(existing.paidAmount, seededPaid)));
+          final updated = existing.copyWith(
+            name: loan.name,
+            planetType: planetType,
+            externalLoanId: loan.externalLoanId.isNotEmpty ? loan.externalLoanId : existing.externalLoanId,
+            lenderName: loan.lenderName.isNotEmpty ? loan.lenderName : existing.lenderName,
+            startDate: loan.startDate.isNotEmpty ? loan.startDate : existing.startDate,
+            protectionFeeRate: loan.protectionFeeRate > 0 ? loan.protectionFeeRate : existing.protectionFeeRate,
+            protectionFeeAmount: loan.protectionFeeAmount > 0 ? loan.protectionFeeAmount : existing.protectionFeeAmount,
+            penaltiesAmount: loan.penaltiesAmount,
+            totalAmount: totalPayable,
+            principalAmount: loan.principalAmount,
+            paidAmount: nextPaid,
+            termMonths: termMonths,
+            monthlyDue: nextMonthly,
+            interestRate: loan.interestRate > 0 ? loan.interestRate : existing.interestRate,
+            billingDay: loan.billingDay,
+            dueDate: nextDue,
+            dueDateLabel: formatMonthDay(nextDue),
+            bills: sortedBills.isNotEmpty ? sortedBills : existing.bills,
+            owners: existing.owners.length == 1
+                ? [existing.owners.first.copyWith(shareAmount: totalPayable, paidAmount: nextPaid)]
+                : existing.owners,
+          );
+          lands = [...lands]..[existingIdx] = updated;
+          lastImported = updated;
+        }
+      }
+      _recalculateCaretakers();
+      syncDueNotifications();
+      return lastImported ?? lands.last;
+    }
+
     final isSpayLater = provider == 'spaylater';
     final planType = isSpayLater ? 'spaylater' : 'loan';
     final structureType = isSpayLater ? 'spaylater' : (provider == 'gloan' ? 'hotel' : 'farm');

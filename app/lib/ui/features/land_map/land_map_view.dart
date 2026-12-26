@@ -20,17 +20,18 @@ class LandMapView extends StatefulWidget {
 }
 
 class _LandMapViewState extends State<LandMapView> {
-  int _worldTabIndex = 0; // 0=My Lands (All), 1=SPayLater, 2=Shared, 3=Savings
+  int _worldTabIndex = 0; // 0=All, 1=Planets, 2=SPayLater, 3=Shared, 4=Savings
   String _structureFilter = 'all';
   String _previewStructure = 'farm';
 
   List<LandPlot> _landsForTab(List<LandPlot> all) {
     return all.where((land) {
-      if (_worldTabIndex == 1 && !land.isSpayLater) return false;
-      if (_worldTabIndex == 2 && land.owners.length <= 1 && land.category != 'shared') {
+      if (_worldTabIndex == 1 && !land.isOnPlanet) return false;
+      if (_worldTabIndex == 2 && !land.isSpayLater) return false;
+      if (_worldTabIndex == 3 && land.owners.length <= 1 && land.category != 'shared') {
         return false;
       }
-      if (_worldTabIndex == 3 && !land.isSavings) return false;
+      if (_worldTabIndex == 4 && !land.isSavings) return false;
       return true;
     }).toList();
   }
@@ -126,8 +127,13 @@ class _LandMapViewState extends State<LandMapView> {
     final controller = LoanOwnerScope.of(context);
     final tabLands = _landsForTab(controller.lands);
     final lands = _filterLands(tabLands);
+    final showPlanetsGrouped =
+        (_worldTabIndex == 0 || _worldTabIndex == 1) && _structureFilter == 'all';
+    final visiblePlanets = showPlanetsGrouped ? controller.planets : const <PlanetSummary>[];
     final spayLaterHubs = lands.where((l) => l.isSpayLater).toList();
-    final regularLands = lands.where((l) => !l.isSpayLater).toList();
+    final regularLands = lands
+        .where((l) => !l.isSpayLater && !(showPlanetsGrouped && l.isOnPlanet))
+        .toList();
     final summary = controller.summary;
 
     return LayoutBuilder(
@@ -173,8 +179,8 @@ class _LandMapViewState extends State<LandMapView> {
                                 scrollDirection: Axis.horizontal,
                                 child: OrchardSegmentedTabs(
                                   labels: isDesktop
-                                      ? const ['My Lands', 'SPayLater', 'Shared With Me', 'Savings']
-                                      : const ['All', 'SPayLater', 'Shared', 'Savings'],
+                                      ? const ['My Lands', 'Planets', 'SPayLater', 'Shared With Me', 'Savings']
+                                      : const ['All', 'Planets', 'SPayLater', 'Shared', 'Savings'],
                                   selectedIndex: _worldTabIndex,
                                   onSelected: (i) => setState(() => _worldTabIndex = i),
                                 ),
@@ -256,6 +262,39 @@ class _LandMapViewState extends State<LandMapView> {
                             ),
                           )
                         else ...[
+                          // Loan Planets (SLoan Planet & GLoan Planet — each holding multiple loan lands!)
+                          if (visiblePlanets.isNotEmpty) ...[
+                            if (visiblePlanets.length == 2 && useTwoColumnGrid)
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: _PlanetBannerCard(
+                                      planet: visiblePlanets[0],
+                                      compact: true,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 20),
+                                  Expanded(
+                                    child: _PlanetBannerCard(
+                                      planet: visiblePlanets[1],
+                                      compact: true,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            else
+                              for (final planet in visiblePlanets) ...[
+                                _PlanetBannerCard(
+                                  planet: planet,
+                                  compact: !useTwoColumnGrid,
+                                ),
+                                if (planet != visiblePlanets.last) const SizedBox(height: 16),
+                              ],
+                            if (spayLaterHubs.isNotEmpty || regularLands.isNotEmpty)
+                              const SizedBox(height: 20),
+                          ],
+
                           // Flagship full-width SPayLater Bazaar Hub (single huge land)
                           for (final hub in spayLaterHubs) ...[
                             _SpayLaterHubBannerCard(
@@ -607,6 +646,174 @@ class _WebMetricsRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _PlanetBannerCard extends StatelessWidget {
+  const _PlanetBannerCard({
+    required this.planet,
+    required this.compact,
+  });
+
+  final PlanetSummary planet;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final isGLoan = planet.planetType == 'gloan';
+    final accent = isGLoan ? const Color(0xFF1A73E8) : cs.primary;
+
+    final infoColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.public, size: 13, color: accent),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Planet · ${planet.lands.length} ${planet.lands.length == 1 ? 'Loan' : 'Loans'}',
+                    style: tt.labelSmall?.copyWith(color: accent, fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ),
+            ),
+            StageBadge(stage: planet.stage, label: planet.stageLabel, compact: true),
+            if (planet.overdueBillsCount > 0)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: cs.error,
+                  borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
+                ),
+                child: Text(
+                  '${planet.overdueBillsCount} Overdue',
+                  style: tt.labelSmall?.copyWith(color: cs.onError, fontWeight: FontWeight.w700),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(planet.name, style: compact ? tt.headlineSmall : tt.headlineMedium),
+        const SizedBox(height: 2),
+        Text(
+          '${planet.activeLoansCount} active'
+          '${planet.paidOffLoansCount > 0 ? ' · ${planet.paidOffLoansCount} paid off' : ''}'
+          '${planet.nextDueDateLabel != null ? ' · Next due ${planet.nextDueDateLabel}' : ''}',
+          style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerLowest,
+            borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
+            border: Border.all(color: cs.outlineVariant),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Planet balance', style: tt.bodySmall),
+                  Text(
+                    '${formatPeso(planet.remainingAmount, alwaysShowCentavos: true)} left',
+                    style: LoanOwnerTheme.monoSm(context, color: accent),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '${formatPeso(planet.paidAmount)} / ${formatPeso(planet.totalAmount)} (${planet.progressPercent}%)',
+                style: LoanOwnerTheme.monoSm(context),
+              ),
+              const SizedBox(height: 8),
+              OrchardProgressBar(
+                value: planet.progressPercent / 100,
+                color: planet.isDone ? cs.secondary : accent,
+                height: 10,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.tonalIcon(
+              onPressed: () => context.go('/planets/${planet.planetType}'),
+              icon: const Icon(Icons.explore_outlined, size: 16),
+              label: const Text('Open Planet'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => showBillScreenshotImportDialog(
+                context,
+                initialProvider: planet.planetType,
+                initialTab: 0,
+              ),
+              icon: const Icon(Icons.document_scanner_outlined, size: 16),
+              label: const Text('Scan Loan'),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    return OrchardCard(
+      onTap: () => context.go('/planets/${planet.planetType}'),
+      backgroundColor: accent.withValues(alpha: 0.06),
+      borderColor: accent.withValues(alpha: 0.35),
+      padding: EdgeInsets.all(compact ? 16 : 22),
+      child: compact
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Image.asset(
+                    planet.assetPath,
+                    height: 175,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => Icon(Icons.public, size: 84, color: accent),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                infoColumn,
+              ],
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  flex: 9,
+                  child: Center(
+                    child: Image.asset(
+                      planet.assetPath,
+                      height: 230,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => Icon(Icons.public, size: 96, color: accent),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 22),
+                Expanded(flex: 12, child: infoColumn),
+              ],
+            ),
     );
   }
 }

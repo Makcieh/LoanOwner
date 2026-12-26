@@ -58,7 +58,10 @@ class _MonthlyBillsCardState extends State<MonthlyBillsCard> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('My Bills', style: tt.titleLarge),
+                    Text(
+                      widget.land.isSpayLater ? 'My Bills' : 'Monthly Repayment Details',
+                      style: tt.titleLarge,
+                    ),
                     Text(
                       unpaidBills.isEmpty
                           ? 'All monthly bills settled!'

@@ -6,9 +6,16 @@ import {
   parseBillText,
   type ParsedBillItem,
   type ParsedBillResult,
+  type ParsedLoanSummary,
   type ParsedMonthlyBill,
 } from '../utils/bill_parser';
-import { billMonthFromDueDate, formatBillMonthLabel, roundPesos } from '../utils/gamification';
+import {
+  addMonthsClamped,
+  billMonthFromDueDate,
+  formatBillMonthLabel,
+  formatShortDate,
+  roundPesos,
+} from '../utils/gamification';
 
 const GEMINI_VISION_MODEL = 'gemini-helium';
 const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1/interactions';
@@ -23,7 +30,7 @@ const parseBillRequestSchema = z.object({
         mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']).default('image/jpeg'),
       })
     )
-    .max(3)
+    .max(4)
     .optional(),
 });
 
@@ -64,19 +71,91 @@ const BILL_SCAN_RESPONSE_SCHEMA = {
         required: ['name', 'currentInstallment', 'totalInstallments', 'monthlyAmount'],
       },
     },
+    loans: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          provider: { type: 'string', enum: ['sloan', 'gloan'] },
+          name: { type: 'string' },
+          externalLoanId: { type: 'string' },
+          lenderName: { type: 'string' },
+          startDate: { type: 'string' },
+          principalAmount: { type: 'number' },
+          totalPayable: { type: 'number' },
+          paidAmount: { type: 'number' },
+          monthlyDue: { type: 'number' },
+          termMonths: { type: 'integer' },
+          paidInstallments: { type: 'integer' },
+          billingDay: { type: 'integer' },
+          interestRate: { type: 'number' },
+          totalInterestAmount: { type: 'number' },
+          protectionFeeRate: { type: 'number' },
+          protectionFeeAmount: { type: 'number' },
+          penaltiesAmount: { type: 'number' },
+          nextDueDate: { type: 'string' },
+          bills: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                billMonth: { type: 'string' },
+                dueDate: { type: 'string' },
+                cycleLabel: { type: 'string' },
+                billAmount: { type: 'number' },
+                status: { type: 'string', enum: ['overdue', 'unpaid', 'paid'] },
+              },
+              required: ['dueDate', 'billAmount', 'status'],
+            },
+          },
+        },
+        required: ['provider', 'principalAmount', 'monthlyDue', 'termMonths', 'nextDueDate'],
+      },
+    },
   },
-  required: ['provider', 'bills', 'items'],
+  required: ['provider', 'bills', 'items', 'loans'],
 };
 
-const BILL_EXTRACTION_PROMPT = `You are a high-precision Philippine bill & loan statement extractor for Shopee SPayLater, SLoan, and GCash GLoan screenshots.
-Carefully inspect every uploaded image (which may include a scrolling "Bill Details" screenshot showing [current/total] installment items AND/OR a "My Bills" screenshot showing monthly Overdue/Unpaid bills).
-Rules:
-1. Extract EVERY single [current/total] installment item shown, preserving exact centavo decimals (e.g. 225.84, 1245.30, 5746.99). Do not skip or merge duplicate Cash Advance rows—each row is a separate installment!
-2. Set itemType to "cash_advance" if the row mentions "Cash Advance", "SLoan", or "GLoan"; otherwise "product".
-3. Extract EVERY monthly bill shown in "My Bills" (and the header bill in "Bill Details") with ISO dates YYYY-MM-DD (e.g. "Due Date 15 Jan 2027" -> "2027-01-15") and status "overdue", "unpaid", or "paid".
-4. billMonth must be YYYY-MM for the statement month (e.g. Nov overdue due 15 Dec 2026 -> "2026-11"; Dec unpaid due 15 Jan 2027 -> "2026-12").
-5. billingDay is the day-of-month integer from Due Date (e.g. 15).
-6. Never hallucinate items or numbers not clearly visible in the screenshot(s).`;
+const BILL_EXTRACTION_PROMPT = `You are a high-precision Philippine bill & loan statement extractor for Shopee SPayLater, Shopee SLoan, and GCash GLoan screenshots.
+Carefully inspect every uploaded image and preserve EXACT centavo decimals (e.g. 225.84, 314.06, 1248.33, 5746.99, 2827.70).
+
+Handle ALL 3 app formats accurately:
+
+A) Shopee SPayLater ("Bill Details" and/or "My Bills"):
+- Set provider = "spaylater", leave loans = [].
+- Extract EVERY [current/total] installment row into items[] (do not merge duplicate Cash Advance rows). Set itemType = "cash_advance" if row mentions Cash Advance / SLoan / GLoan, else "product".
+- Extract EVERY monthly statement in "My Bills" (and the header bill in "Bill Details") into bills[] with YYYY-MM-DD dueDate, YYYY-MM billMonth (e.g. Nov overdue due 2026-12-15 -> billMonth "2026-11"; Dec unpaid due 2027-01-15 -> "2026-12"), and status "overdue" | "unpaid" | "paid".
+
+B) Shopee SLoan ("Loan Details" scrolling screenshot OR "Outstanding Loans" list):
+- Set provider = "sloan", leave items = [].
+- Populate loans[] with ONE entry per SLoan visible (1 entry for a "Loan Details" screenshot; multiple entries if an "Outstanding Loans" list shows multiple loans).
+- For each SLoan:
+  - principalAmount = "Total loan amount" (e.g. 10000 or 9500).
+  - startDate = "Start Date" or "Withdraw Date" as YYYY-MM-DD (e.g. "04 Aug 2026" -> "2026-08-04").
+  - termMonths = "Loan Tenure" (e.g. 12).
+  - interestRate = "Monthly Interest Rate" % (e.g. 3.95 or 4.95).
+  - totalInterestAmount = "Total Interest Amount" (e.g. 4740.03).
+  - protectionFeeAmount = "Total Fee for Loan Protection" (e.g. 240.00), protectionFeeRate = 0.20.
+  - externalLoanId = "Loan ID" string if shown.
+  - lenderName = "Shopee SLoan".
+  - Extract EVERY Monthly Repayment Details row (e.g. "12/12, ₱1,248.40 Due Date: 04 Aug 2027 Unpaid" down to "1/12 ... Paid") into that loan's bills[] with cycleLabel = "1/12".."12/12", exact billAmount (including paid late-fee rows like 1344.96), ISO dueDate, and status "paid" | "unpaid" | "overdue".
+  - Set paidInstallments = count of paid rows (or termMonths - unpaidCount on Outstanding Loans), paidAmount = sum of paid rows, totalPayable = sum of all bills (or monthlyDue * termMonths), nextDueDate = earliest unpaid dueDate, monthlyDue = next unpaid row amount, billingDay = day of nextDueDate.
+
+C) GCash GLoan (Account page with "View Breakdown of Charges" expanded and/or "Payment Schedule"):
+- Set provider = "gloan", leave items = [].
+- Populate loans[] with ONE entry per GLoan account visible:
+  - externalLoanId = "Loan Account ID" (e.g. "UQQO1864").
+  - lenderName = "Lender" (e.g. "Fuse Financing Inc.").
+  - interestRate = "Interest Rate" % (e.g. 4.59).
+  - nextDueDate = "Loan Due on ..." as YYYY-MM-DD (e.g. "December 29, 2026" -> "2026-12-29"), billingDay = day (29).
+  - monthlyDue = "Total Amount Due" (e.g. 314.06).
+  - penaltiesAmount = "Penalties Due" (e.g. 0.00).
+  - paidAmount and totalPayable from "Amount Paid: ₱0.00 out of 2,827.70" (paidAmount = 0, totalPayable = 2827.70).
+  - paidInstallments and termMonths from "Payment Schedule: 0 of 9 paid" (paidInstallments = 0, termMonths = 9).
+  - principalAmount = Principal Amount * termMonths if Breakdown is visible, else totalPayable.
+  - If individual Payment Schedule rows are visible, include them in loan.bills[]; otherwise leave loan.bills = [] (the backend will auto-generate the 9 monthly bills cleanly).
+
+Never hallucinate items, loans, or numbers not visible in the screenshot(s).`;
 
 function getGeminiApiKey(env: Env): string | null {
   const rec = env as unknown as Record<string, string | undefined>;
@@ -131,7 +210,89 @@ export function extractTextFromInteractionResponse(payload: unknown): string | n
   return null;
 }
 
-function normalizeGeminiPayload(raw: Record<string, unknown>, providerHint: 'spaylater' | 'sloan' | 'gloan'): ParsedBillResult {
+function normalizeLoanBills(
+  rawBills: unknown,
+  opts: {
+    termMonths: number;
+    paidInstallments: number;
+    monthlyDue: number;
+    totalPayable: number;
+    nextDueDate: string;
+    billingDay: number;
+    startDate: string;
+  }
+): ParsedMonthlyBill[] {
+  const billsByMonth = new Map<string, ParsedMonthlyBill>();
+  if (Array.isArray(rawBills)) {
+    for (const entry of rawBills) {
+      if (!entry || typeof entry !== 'object') continue;
+      const b = entry as Record<string, unknown>;
+      const dueDate = typeof b.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.dueDate) ? b.dueDate : null;
+      const billAmount = typeof b.billAmount === 'number' ? roundPesos(b.billAmount) : 0;
+      if (!dueDate || billAmount <= 0) continue;
+      const billMonth =
+        typeof b.billMonth === 'string' && /^\d{4}-\d{2}$/.test(b.billMonth)
+          ? b.billMonth
+          : billMonthFromDueDate(dueDate, false);
+      const statusRaw = typeof b.status === 'string' ? b.status.toLowerCase() : 'unpaid';
+      const status: 'overdue' | 'unpaid' | 'paid' =
+        statusRaw === 'overdue' || statusRaw === 'paid' ? statusRaw : 'unpaid';
+      billsByMonth.set(billMonth, {
+        billMonth,
+        monthLabel: formatBillMonthLabel(billMonth),
+        dueDate,
+        cycleLabel: typeof b.cycleLabel === 'string' ? b.cycleLabel.trim() : '',
+        billAmount,
+        paidAmount: status === 'paid' ? billAmount : 0,
+        status,
+        isManualOverride: true,
+      });
+    }
+  }
+  const existing = [...billsByMonth.values()].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  if (existing.length > 0) return existing;
+
+  // Auto-generate monthly bills when screenshot only showed summary (e.g. GLoan 0 of 9 paid or SLoan Outstanding Loans)
+  const term = Math.max(1, Math.min(120, opts.termMonths));
+  const paidCount = Math.max(0, Math.min(term, opts.paidInstallments));
+  const monthly = roundPesos(Math.max(0.01, opts.monthlyDue));
+  const total = roundPesos(opts.totalPayable > 0 ? opts.totalPayable : monthly * term);
+  const day = Math.max(1, Math.min(31, opts.billingDay || Number(opts.nextDueDate.slice(8, 10)) || 15));
+  const firstDue =
+    opts.startDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.startDate)
+      ? addMonthsClamped(opts.startDate, 1, day)
+      : addMonthsClamped(opts.nextDueDate, -paidCount, day);
+
+  const generated: ParsedMonthlyBill[] = [];
+  let cumulative = 0;
+  for (let i = 0; i < term; i++) {
+    const dueIso = addMonthsClamped(firstDue, i, day);
+    const isLast = i === term - 1;
+    const amt =
+      isLast && total > cumulative && Math.abs(total - cumulative - monthly) < monthly * 1.5
+        ? roundPesos(Math.max(0.01, total - cumulative))
+        : monthly;
+    cumulative = roundPesos(cumulative + amt);
+    const isPaid = i < paidCount;
+    const bm = billMonthFromDueDate(dueIso, false);
+    generated.push({
+      billMonth: bm,
+      monthLabel: formatBillMonthLabel(bm),
+      dueDate: dueIso,
+      cycleLabel: `${i + 1}/${term}`,
+      billAmount: amt,
+      paidAmount: isPaid ? amt : 0,
+      status: isPaid ? 'paid' : 'unpaid',
+      isManualOverride: true,
+    });
+  }
+  return generated;
+}
+
+function normalizeGeminiPayload(
+  raw: Record<string, unknown>,
+  providerHint: 'spaylater' | 'sloan' | 'gloan'
+): ParsedBillResult {
   const providerRaw = typeof raw.provider === 'string' ? raw.provider.toLowerCase() : providerHint;
   const provider: 'spaylater' | 'sloan' | 'gloan' =
     providerRaw === 'sloan' || providerRaw === 'gloan' || providerRaw === 'spaylater' ? providerRaw : providerHint;
@@ -167,14 +328,114 @@ function normalizeGeminiPayload(raw: Record<string, unknown>, providerHint: 'spa
       dueDate,
       cycleLabel: typeof b.cycleLabel === 'string' ? b.cycleLabel.trim() : '',
       billAmount,
+      paidAmount: status === 'paid' ? billAmount : 0,
       status,
       isManualOverride: true,
     });
   }
 
-  const bills = [...billsByMonth.values()].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  // Normalize SLoan / GLoan loans[]
+  const loans: ParsedLoanSummary[] = [];
+  const rawLoans = Array.isArray(raw.loans) ? raw.loans : [];
+  for (const entry of rawLoans) {
+    if (!entry || typeof entry !== 'object') continue;
+    const l = entry as Record<string, unknown>;
+    const loanProvider: 'sloan' | 'gloan' =
+      l.provider === 'gloan' || (l.provider !== 'sloan' && provider === 'gloan') ? 'gloan' : 'sloan';
+    const principal = typeof l.principalAmount === 'number' ? roundPesos(l.principalAmount) : 0;
+    const monthlyDue = typeof l.monthlyDue === 'number' ? roundPesos(l.monthlyDue) : 0;
+    const termMonths = Math.max(1, Math.min(120, Math.round(Number(l.termMonths) || 1)));
+    const nextDueDate =
+      typeof l.nextDueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(l.nextDueDate)
+        ? l.nextDueDate
+        : statementDueDate ?? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const startDate =
+      typeof l.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(l.startDate) ? l.startDate : '';
+    const billingDay =
+      typeof l.billingDay === 'number' && l.billingDay >= 1 && l.billingDay <= 31
+        ? Math.round(l.billingDay)
+        : Number(nextDueDate.slice(8, 10)) || 15;
+    const rawPaidInst = Math.max(0, Math.min(termMonths, Math.round(Number(l.paidInstallments) || 0)));
+    const rawTotalPayable = typeof l.totalPayable === 'number' && l.totalPayable > 0 ? roundPesos(l.totalPayable) : 0;
+
+    const loanBills = normalizeLoanBills(l.bills, {
+      termMonths,
+      paidInstallments: rawPaidInst,
+      monthlyDue: monthlyDue > 0 ? monthlyDue : roundPesos((rawTotalPayable || principal) / termMonths),
+      totalPayable: rawTotalPayable > 0 ? rawTotalPayable : roundPesos(monthlyDue * termMonths || principal),
+      nextDueDate,
+      billingDay,
+      startDate,
+    });
+    const billsSum = roundPesos(loanBills.reduce((s, b) => s + b.billAmount, 0));
+    const billsPaidSum = roundPesos(
+      loanBills.filter((b) => b.status === 'paid').reduce((s, b) => s + b.billAmount, 0)
+    );
+    const totalPayable = billsSum > 0 ? billsSum : Math.max(principal, rawTotalPayable);
+    const paidAmount = roundPesos(
+      Math.min(
+        totalPayable,
+        Math.max(typeof l.paidAmount === 'number' ? roundPesos(l.paidAmount) : 0, billsPaidSum)
+      )
+    );
+    const paidInstallments = Math.max(rawPaidInst, loanBills.filter((b) => b.status === 'paid').length);
+    const nextUnpaid = loanBills.find((b) => b.status !== 'paid');
+    const resolvedMonthly = nextUnpaid?.billAmount ?? (monthlyDue > 0 ? monthlyDue : roundPesos(totalPayable / termMonths));
+    const externalLoanId = typeof l.externalLoanId === 'string' ? l.externalLoanId.trim() : '';
+    const lenderName =
+      typeof l.lenderName === 'string' && l.lenderName.trim().length > 0
+        ? l.lenderName.trim()
+        : loanProvider === 'gloan'
+          ? 'Fuse Financing Inc.'
+          : 'Shopee SLoan';
+
+    const amountLabel = `₱${Math.round(principal || totalPayable).toLocaleString('en-US')}`;
+    const defaultName =
+      loanProvider === 'gloan'
+        ? externalLoanId
+          ? `GLoan · ${externalLoanId}`
+          : `GLoan (${amountLabel})`
+        : startDate
+          ? `SLoan · ${formatShortDate(startDate)} (${amountLabel})`
+          : `SLoan (${amountLabel})`;
+    const name =
+      typeof l.name === 'string' && l.name.trim().length > 1 ? l.name.trim().slice(0, 80) : defaultName;
+
+    if (totalPayable <= 0 && resolvedMonthly <= 0) continue;
+    loans.push({
+      provider: loanProvider,
+      name,
+      externalLoanId,
+      lenderName,
+      startDate,
+      principalAmount: principal > 0 ? principal : totalPayable,
+      totalPayable,
+      paidAmount,
+      monthlyDue: resolvedMonthly,
+      termMonths: Math.max(termMonths, loanBills.length),
+      paidInstallments,
+      billingDay,
+      interestRate: typeof l.interestRate === 'number' ? Math.max(0, l.interestRate) : 0,
+      totalInterestAmount: typeof l.totalInterestAmount === 'number' ? roundPesos(Math.max(0, l.totalInterestAmount)) : 0,
+      protectionFeeRate: typeof l.protectionFeeRate === 'number' ? Math.max(0, l.protectionFeeRate) : 0,
+      protectionFeeAmount:
+        typeof l.protectionFeeAmount === 'number' ? roundPesos(Math.max(0, l.protectionFeeAmount)) : 0,
+      penaltiesAmount: typeof l.penaltiesAmount === 'number' ? roundPesos(Math.max(0, l.penaltiesAmount)) : 0,
+      nextDueDate: nextUnpaid?.dueDate ?? nextDueDate,
+      bills: loanBills,
+    });
+  }
+
+  const bills =
+    billsByMonth.size > 0
+      ? [...billsByMonth.values()].sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+      : loans.length === 1
+        ? loans[0].bills
+        : [];
+
   const defaultDueDate =
     statementDueDate ??
+    loans[0]?.nextDueDate ??
     bills.find((b) => b.status === 'unpaid')?.dueDate ??
     bills[0]?.dueDate ??
     new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -207,13 +468,20 @@ function normalizeGeminiPayload(raw: Record<string, unknown>, providerHint: 'spa
   }
 
   const itemsMonthlySum = roundPesos(items.reduce((s, item) => s + item.monthlyAmount, 0));
-  const billsTotalUnpaid = roundPesos(
-    bills.filter((b) => b.status !== 'paid').reduce((s, b) => s + b.billAmount, 0)
-  );
+  const billsTotalUnpaid =
+    loans.length > 0
+      ? roundPesos(
+          loans.reduce(
+            (sum, l) => sum + l.bills.filter((b) => b.status !== 'paid').reduce((s, b) => s + b.billAmount, 0),
+            0
+          )
+        )
+      : roundPesos(bills.filter((b) => b.status !== 'paid').reduce((s, b) => s + b.billAmount, 0));
+
   const parsedDay =
     typeof raw.billingDay === 'number' && raw.billingDay >= 1 && raw.billingDay <= 31
       ? Math.round(raw.billingDay)
-      : Number(defaultDueDate.slice(8, 10)) || 15;
+      : loans[0]?.billingDay ?? (Number(defaultDueDate.slice(8, 10)) || 15);
 
   const statementBillMonth =
     typeof raw.statementBillMonth === 'string' && /^\d{4}-\d{2}$/.test(raw.statementBillMonth)
@@ -238,6 +506,7 @@ function normalizeGeminiPayload(raw: Record<string, unknown>, providerHint: 'spa
     declaredBillAmount,
     items,
     bills,
+    loans,
     itemsMonthlySum,
     billsTotalUnpaid,
     warnings,
@@ -365,6 +634,9 @@ scannerRoutes.post('/parse-bill', async (c) => {
       result,
     });
   } catch {
-    return c.json({ error: 'Unable to structure the scanned screenshot. Try Paste Bill Text or retake the screenshot.' }, 502);
+    return c.json(
+      { error: 'Unable to structure the scanned screenshot. Try Paste Bill Text or retake the screenshot.' },
+      502
+    );
   }
 });

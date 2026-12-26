@@ -119,6 +119,13 @@ class CloudflareApiClient {
     required String purpose,
     required String category,
     String planType = 'loan',
+    String? planetType,
+    String externalLoanId = '',
+    String lenderName = '',
+    String startDate = '',
+    double protectionFeeRate = 0,
+    double protectionFeeAmount = 0,
+    double penaltiesAmount = 0,
     required String structureType,
     required double totalAmount,
     double? principalAmount,
@@ -147,6 +154,13 @@ class CloudflareApiClient {
         'purpose': purpose,
         'category': category,
         'planType': planType,
+        'planetType': ?planetType,
+        'externalLoanId': externalLoanId,
+        'lenderName': lenderName,
+        'startDate': startDate,
+        'protectionFeeRate': protectionFeeRate,
+        'protectionFeeAmount': roundPesos(protectionFeeAmount),
+        'penaltiesAmount': roundPesos(penaltiesAmount),
         'structureType': structureType,
         'totalAmount': roundPesos(totalAmount),
         'principalAmount': roundPesos(principalAmount ?? totalAmount),
@@ -180,6 +194,7 @@ class CloudflareApiClient {
     bool replaceExisting = false,
     required List<LandProduct> items,
     required List<MonthlyBill> bills,
+    List<ScannedLoanSummary> loans = const [],
   }) async {
     final res = await _client.post(
       _uri('/api/lands/import-bill'),
@@ -192,6 +207,7 @@ class CloudflareApiClient {
         'replaceExisting': replaceExisting,
         'items': items.map((p) => p.toApiJson()).toList(),
         'bills': bills.map((b) => b.toApiJson()).toList(),
+        if (loans.isNotEmpty) 'loans': loans.map((l) => l.toApiJson()).toList(),
       }),
     );
     final data = _decodeResponse(res);

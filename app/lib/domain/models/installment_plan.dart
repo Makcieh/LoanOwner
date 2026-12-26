@@ -422,6 +422,149 @@ class ScannedMonthlyBill {
       status: json['status'] as String? ?? 'unpaid',
     );
   }
+
+  Map<String, dynamic> toApiJson() => {
+        'billMonth': billMonth,
+        'dueDate': dueDate,
+        'cycleLabel': cycleLabel,
+        'billAmount': _r2(billAmount),
+        'paidAmount': status == 'paid' ? _r2(billAmount) : 0.0,
+        'status': status,
+        'isManualOverride': true,
+      };
+}
+
+class ScannedLoanSummary {
+  const ScannedLoanSummary({
+    required this.provider,
+    required this.name,
+    this.externalLoanId = '',
+    this.lenderName = '',
+    this.startDate = '',
+    required this.principalAmount,
+    required this.totalPayable,
+    this.paidAmount = 0,
+    required this.monthlyDue,
+    required this.termMonths,
+    this.paidInstallments = 0,
+    required this.billingDay,
+    this.interestRate = 0,
+    this.totalInterestAmount = 0,
+    this.protectionFeeRate = 0,
+    this.protectionFeeAmount = 0,
+    this.penaltiesAmount = 0,
+    required this.nextDueDate,
+    this.bills = const [],
+    this.selected = true,
+  });
+
+  final String provider; // sloan | gloan
+  final String name;
+  final String externalLoanId;
+  final String lenderName;
+  final String startDate;
+  final double principalAmount;
+  final double totalPayable;
+  final double paidAmount;
+  final double monthlyDue;
+  final int termMonths;
+  final int paidInstallments;
+  final int billingDay;
+  final double interestRate;
+  final double totalInterestAmount;
+  final double protectionFeeRate;
+  final double protectionFeeAmount;
+  final double penaltiesAmount;
+  final String nextDueDate;
+  final List<ScannedMonthlyBill> bills;
+  final bool selected;
+
+  double get remainingAmount => _r2(math.max(0.0, totalPayable - paidAmount));
+  int get unpaidInstallments => math.max(0, termMonths - paidInstallments);
+
+  ScannedLoanSummary copyWith({
+    String? name,
+    bool? selected,
+  }) {
+    return ScannedLoanSummary(
+      provider: provider,
+      name: name ?? this.name,
+      externalLoanId: externalLoanId,
+      lenderName: lenderName,
+      startDate: startDate,
+      principalAmount: principalAmount,
+      totalPayable: totalPayable,
+      paidAmount: paidAmount,
+      monthlyDue: monthlyDue,
+      termMonths: termMonths,
+      paidInstallments: paidInstallments,
+      billingDay: billingDay,
+      interestRate: interestRate,
+      totalInterestAmount: totalInterestAmount,
+      protectionFeeRate: protectionFeeRate,
+      protectionFeeAmount: protectionFeeAmount,
+      penaltiesAmount: penaltiesAmount,
+      nextDueDate: nextDueDate,
+      bills: bills,
+      selected: selected ?? this.selected,
+    );
+  }
+
+  Map<String, dynamic> toApiJson() => {
+        'provider': provider,
+        'name': name,
+        'externalLoanId': externalLoanId,
+        'lenderName': lenderName,
+        'startDate': startDate,
+        'principalAmount': _r2(principalAmount),
+        'totalPayable': _r2(totalPayable),
+        'paidAmount': _r2(paidAmount),
+        'monthlyDue': _r2(monthlyDue),
+        'termMonths': termMonths,
+        'paidInstallments': paidInstallments,
+        'billingDay': billingDay,
+        'interestRate': interestRate,
+        'protectionFeeRate': protectionFeeRate,
+        'protectionFeeAmount': _r2(protectionFeeAmount),
+        'penaltiesAmount': _r2(penaltiesAmount),
+        'nextDueDate': nextDueDate,
+        'bills': bills.map((b) => b.toApiJson()).toList(),
+      };
+
+  factory ScannedLoanSummary.fromJson(Map<String, dynamic> json) {
+    final providerRaw = (json['provider'] as String? ?? 'sloan').toLowerCase();
+    final provider = providerRaw == 'gloan' ? 'gloan' : 'sloan';
+    final term = ((json['termMonths'] as num?)?.toInt() ?? 1).clamp(1, 120);
+    final paidInst = ((json['paidInstallments'] as num?)?.toInt() ?? 0).clamp(0, term);
+    final total = _r2((json['totalPayable'] as num?) ?? (json['principalAmount'] as num?) ?? 0);
+    final principal = _r2((json['principalAmount'] as num?) ?? total);
+    final monthly = _r2((json['monthlyDue'] as num?) ?? (total / term));
+    return ScannedLoanSummary(
+      provider: provider,
+      name: json['name'] as String? ?? (provider == 'gloan' ? 'GLoan' : 'SLoan'),
+      externalLoanId: json['externalLoanId'] as String? ?? '',
+      lenderName: json['lenderName'] as String? ??
+          (provider == 'gloan' ? 'Fuse Financing Inc.' : 'Shopee SLoan'),
+      startDate: json['startDate'] as String? ?? '',
+      principalAmount: principal,
+      totalPayable: total,
+      paidAmount: _r2((json['paidAmount'] as num?) ?? 0),
+      monthlyDue: monthly,
+      termMonths: term,
+      paidInstallments: paidInst,
+      billingDay: ((json['billingDay'] as num?)?.toInt() ?? 15).clamp(1, 31),
+      interestRate: (json['interestRate'] as num?)?.toDouble() ?? 0,
+      totalInterestAmount: _r2((json['totalInterestAmount'] as num?) ?? 0),
+      protectionFeeRate: (json['protectionFeeRate'] as num?)?.toDouble() ?? 0,
+      protectionFeeAmount: _r2((json['protectionFeeAmount'] as num?) ?? 0),
+      penaltiesAmount: _r2((json['penaltiesAmount'] as num?) ?? 0),
+      nextDueDate: json['nextDueDate'] as String? ?? '',
+      bills: (json['bills'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(ScannedMonthlyBill.fromJson)
+          .toList(),
+    );
+  }
 }
 
 class ScannedBillResult {
@@ -434,6 +577,7 @@ class ScannedBillResult {
     this.declaredBillAmount,
     required this.items,
     required this.bills,
+    this.loans = const [],
     required this.itemsMonthlySum,
     required this.billsTotalUnpaid,
     this.warnings = const [],
@@ -448,6 +592,7 @@ class ScannedBillResult {
   final double? declaredBillAmount;
   final List<ScannedBillItem> items;
   final List<ScannedMonthlyBill> bills;
+  final List<ScannedLoanSummary> loans;
   final double itemsMonthlySum;
   final double billsTotalUnpaid;
   final List<String> warnings;
@@ -468,6 +613,10 @@ class ScannedBillResult {
       bills: (json['bills'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(ScannedMonthlyBill.fromJson)
+          .toList(),
+      loans: (json['loans'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(ScannedLoanSummary.fromJson)
           .toList(),
       itemsMonthlySum: _r2((json['itemsMonthlySum'] as num?) ?? 0),
       billsTotalUnpaid: _r2((json['billsTotalUnpaid'] as num?) ?? 0),

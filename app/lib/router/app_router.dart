@@ -12,6 +12,7 @@ import '../ui/features/monthly_insights/monthly_insights_view.dart';
 import '../ui/features/notifications/notifications_view.dart';
 import '../ui/features/payoff_calendar/payoff_calendar_view.dart';
 import '../ui/features/payoff_quests/payoff_quests_view.dart';
+import '../ui/features/planet_detail/planet_detail_view.dart';
 import '../ui/features/world_upgrades/world_upgrades_view.dart';
 
 GoRouter buildLoanOwnerRouter(
@@ -53,7 +54,15 @@ GoRouter buildLoanOwnerRouter(
           ),
           GoRoute(
             path: '/create',
-            builder: (context, state) => const CreateLandView(),
+            builder: (context, state) => CreateLandView(
+              initialPlanet: state.uri.queryParameters['planet'],
+            ),
+          ),
+          GoRoute(
+            path: '/planets/:planetType',
+            builder: (context, state) => PlanetDetailView(
+              planetType: state.pathParameters['planetType'] ?? 'sloan',
+            ),
           ),
           GoRoute(
             path: '/lands/:id',

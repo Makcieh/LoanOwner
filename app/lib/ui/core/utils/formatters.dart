@@ -156,6 +156,31 @@ String structureSubtitle(String structureType) {
   }
 }
 
+String planetDisplayName(String planetType) {
+  return switch (planetType) {
+    'sloan' => 'SLoan Planet',
+    'gloan' => 'GLoan Planet',
+    _ => 'Loan Planet',
+  };
+}
+
+String planetSubtitle(String planetType) {
+  return switch (planetType) {
+    'sloan' => 'Shopee SLoan · Multi-loan world',
+    'gloan' => 'GCash GLoan · Fuse Financing world',
+    _ => 'Grouped loan world',
+  };
+}
+
+/// Maps a Planet type (`sloan` | `gloan`) + evolution stage (1..4) to its pixel-art sprite.
+String planetStageAssetPath(String planetType, int stage) {
+  final clamped = stage.clamp(1, 4);
+  if (planetType == 'gloan') {
+    return 'assets/images/planet_gloan_stage$clamped.png';
+  }
+  return 'assets/images/planet_sloan_stage$clamped.png';
+}
+
 /// Maps any structure type + stage (1..4) directly to its pixel-art asset.
 String landStageAssetPath(String structureType, int stage) {
   if (structureType == 'spaylater') {

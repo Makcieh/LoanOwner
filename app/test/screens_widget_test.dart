@@ -461,5 +461,92 @@ Dec Unpaid Due Date 15 Jan 2027 ₱5,746.99
       await tester.pumpAndSettle();
       expect(ctrl.findLand(hub.id)!.overdueBillsCount, 0);
     });
+
+    testWidgets('17. SLoan & GLoan Planets, Planet Detail View, and Recommended Screenshot Mockups', (tester) async {
+      final ctrl = LoanOwnerController(startAuthenticated: true);
+
+      // Verify all 3 provider Recommended Screenshot phone-frame mockups on Mobile (zero overflow)
+      await pumpRoute(tester, route: '/create', viewport: mobileSize, controller: ctrl);
+      final howToBtn = find.text('How to Screenshot');
+      await tester.ensureVisible(howToBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(howToBtn);
+      await tester.pumpAndSettle();
+
+      // Starts on SLoan (default loan preset) -> shows SLoan visual phone mockups
+      expect(find.text('Loan Details (Scroll Capture)'), findsOneWidget);
+      expect(find.text('Outstanding Loans List'), findsOneWidget);
+
+      // Switch to GCash GLoan mockup
+      await tester.tap(find.text('GCash GLoan'));
+      await tester.pumpAndSettle();
+      expect(find.text('GLoan Account (Breakdown Expanded)'), findsOneWidget);
+
+      // Switch to Shopee SPayLater mockup
+      await tester.tap(find.text('Shopee SPayLater'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bill Details (Scroll Capture)'), findsOneWidget);
+
+      // Now switch to Paste Bill Text, paste GLoan account text & import to GLoan Planet
+      await tester.tap(find.text('3. Paste Bill Text'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextField).last,
+        '''
+GLoan
+Loan Account ID UQQO1864
+Lender Fuse Financing Inc.
+Interest Rate 4.59%
+Loan Due on December 29, 2026
+Total Amount Due ₱314.06
+Principal Amount PHP 163.26
+Interest Due 150.80
+Amount Paid ₱0.00 out of 2,827.70
+Payment Schedule 0 of 9 paid
+''',
+      );
+      await tester.pumpAndSettle();
+      final parseBtn = find.text('Parse Bill Text');
+      await tester.ensureVisible(parseBtn);
+      await tester.tap(parseBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Planting onto GLoan Planet'), findsOneWidget);
+      final importLoanBtn = find.text('Import 1 Loan to GLoan Planet');
+      await tester.ensureVisible(importLoanBtn);
+      await tester.tap(importLoanBtn);
+      await tester.pumpAndSettle();
+
+      // Automatically navigated to /planets/gloan!
+      expect(find.text('GLoan Planet'), findsOneWidget);
+      expect(find.text('GLoan · UQQO1864'), findsOneWidget);
+
+      // Also add 2 SLoan lands and verify BOTH Planets render side-by-side on Web Land Map & /planets/sloan
+      await ctrl.createLand(
+        name: 'SLoan · May 24 (₱9,500)',
+        purpose: 'Shopee SLoan',
+        category: 'my_lands',
+        planType: 'loan',
+        planetType: 'sloan',
+        structureType: 'farm',
+        totalAmount: 15370.89,
+        principalAmount: 9500,
+        termMonths: 12,
+        monthlyDue: 1280.91,
+        interestRate: 4.95,
+        protectionFeeRate: 0.20,
+        protectionFeeAmount: 228,
+        dueDate: '2027-01-24',
+        products: const [],
+        owners: const [],
+      );
+      await pumpRoute(tester, route: '/', viewport: webSize, controller: ctrl);
+      expect(find.text('SLoan Planet'), findsOneWidget);
+      expect(find.text('GLoan Planet'), findsOneWidget);
+
+      await pumpRoute(tester, route: '/planets/sloan', viewport: mobileSize, controller: ctrl);
+      expect(find.text('SLoan Planet'), findsOneWidget);
+      expect(find.text('SLoan · May 24 (₱9,500)'), findsOneWidget);
+    });
   });
 }

@@ -466,6 +466,92 @@ class LandOwnerShare {
   }
 }
 
+String inferPlanetType(String planType, String name, [String? explicit]) {
+  if (explicit == 'sloan' || explicit == 'gloan') return explicit!;
+  if (planType != 'loan') return '';
+  final lower = name.toLowerCase();
+  if (RegExp(r'\bgloan\b|\bg-loan\b|fuse financing').hasMatch(lower)) return 'gloan';
+  if (RegExp(r'\bsloan\b|\bs-loan\b').hasMatch(lower)) return 'sloan';
+  return '';
+}
+
+class PlanetSummary {
+  const PlanetSummary({
+    required this.planetType,
+    required this.name,
+    required this.subtitle,
+    required this.lands,
+    required this.totalAmount,
+    required this.paidAmount,
+    required this.remainingAmount,
+    required this.monthlyDue,
+    required this.overdueBillsCount,
+    required this.overdueAmount,
+    required this.stage,
+    required this.stageLabel,
+    required this.progressPercent,
+    required this.activeLoansCount,
+    required this.paidOffLoansCount,
+    this.nextDueDate,
+    this.nextDueDateLabel,
+  });
+
+  final String planetType; // sloan | gloan
+  final String name;
+  final String subtitle;
+  final List<LandPlot> lands;
+  final double totalAmount;
+  final double paidAmount;
+  final double remainingAmount;
+  final double monthlyDue;
+  final int overdueBillsCount;
+  final double overdueAmount;
+  final int stage;
+  final String stageLabel;
+  final int progressPercent;
+  final int activeLoansCount;
+  final int paidOffLoansCount;
+  final String? nextDueDate;
+  final String? nextDueDateLabel;
+
+  bool get isDone => lands.isNotEmpty && remainingAmount <= 0.009;
+  String get assetPath => planetStageAssetPath(planetType, stage);
+
+  factory PlanetSummary.fromLands(String planetType, List<LandPlot> planetLands) {
+    final total = roundPesos(planetLands.fold<double>(0.0, (s, l) => s + l.totalAmount));
+    final paid = roundPesos(planetLands.fold<double>(0.0, (s, l) => s + l.paidAmount));
+    final remaining = roundPesos(math.max(0.0, total - paid));
+    final active = planetLands.where((l) => !l.isDone).toList()
+      ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
+    final monthly = roundPesos(active.fold<double>(0.0, (s, l) => s + l.nextInstallmentDue));
+    final overdueCount = planetLands.fold<int>(0, (s, l) => s + l.overdueBillsCount);
+    final overdueAmt = roundPesos(planetLands.fold<double>(0.0, (s, l) => s + l.overdueAmount));
+    final snap = planetLands.isEmpty
+        ? const StageSnapshot(stage: 1, label: 'Poor', percent: 0, level: 1)
+        : StageSnapshot.compute(paid, total);
+    final next = active.firstOrNull;
+    return PlanetSummary(
+      planetType: planetType,
+      name: planetDisplayName(planetType),
+      subtitle: planetSubtitle(planetType),
+      lands: planetLands,
+      totalAmount: total,
+      paidAmount: paid,
+      remainingAmount: remaining,
+      monthlyDue: monthly,
+      overdueBillsCount: overdueCount,
+      overdueAmount: overdueAmt,
+      stage: snap.stage,
+      stageLabel: snap.label,
+      progressPercent: snap.percent,
+      activeLoansCount: active.length,
+      paidOffLoansCount: planetLands.length - active.length,
+      nextDueDate: next?.dueDate,
+      nextDueDateLabel: next?.dueDateLabel,
+    );
+  }
+}
+
 class LandPlot {
   const LandPlot({
     required this.id,
@@ -473,6 +559,13 @@ class LandPlot {
     required this.purpose,
     required this.category,
     this.planType = 'loan',
+    this.planetType = '',
+    this.externalLoanId = '',
+    this.lenderName = '',
+    this.startDate = '',
+    this.protectionFeeRate = 0,
+    this.protectionFeeAmount = 0,
+    this.penaltiesAmount = 0,
     required this.structureType,
     required this.totalAmount,
     this.principalAmount = 0,
@@ -511,6 +604,13 @@ class LandPlot {
   final String purpose;
   final String category; // my_lands | shared | savings
   final String planType; // loan | spaylater | savings
+  final String planetType; // '' | sloan | gloan
+  final String externalLoanId;
+  final String lenderName;
+  final String startDate;
+  final double protectionFeeRate;
+  final double protectionFeeAmount;
+  final double penaltiesAmount;
   final String structureType; // farm | house | hotel | orchard | spaylater
   final double totalAmount;
   final double principalAmount;
@@ -546,6 +646,10 @@ class LandPlot {
   bool get isSavings => planType == 'savings' || category == 'savings';
   bool get isSpayLater => planType == 'spaylater';
   bool get isLoan => !isSavings && !isSpayLater;
+  String get effectivePlanetType => inferPlanetType(planType, name, planetType);
+  bool get isOnPlanet => effectivePlanetType.isNotEmpty;
+  bool get isSLoanPlanet => effectivePlanetType == 'sloan';
+  bool get isGLoanPlanet => effectivePlanetType == 'gloan';
   bool get isDone => progressPercent >= 100 || remainingAmount <= 0.009;
   bool get hasMonthlyBills => bills.isNotEmpty;
 
@@ -596,6 +700,13 @@ class LandPlot {
     String? purpose,
     String? category,
     String? planType,
+    String? planetType,
+    String? externalLoanId,
+    String? lenderName,
+    String? startDate,
+    double? protectionFeeRate,
+    double? protectionFeeAmount,
+    double? penaltiesAmount,
     String? structureType,
     double? paidAmount,
     double? totalAmount,
@@ -662,6 +773,13 @@ class LandPlot {
       purpose: purpose ?? this.purpose,
       category: nextCategory,
       planType: nextPlanType,
+      planetType: inferPlanetType(nextPlanType, name ?? this.name, planetType ?? this.planetType),
+      externalLoanId: externalLoanId ?? this.externalLoanId,
+      lenderName: lenderName ?? this.lenderName,
+      startDate: startDate ?? this.startDate,
+      protectionFeeRate: protectionFeeRate ?? this.protectionFeeRate,
+      protectionFeeAmount: roundPesos(protectionFeeAmount ?? this.protectionFeeAmount),
+      penaltiesAmount: roundPesos(penaltiesAmount ?? this.penaltiesAmount),
       structureType: structureType ?? this.structureType,
       totalAmount: nextTotal,
       principalAmount: roundPesos(principalAmount ?? this.principalAmount),
@@ -702,6 +820,13 @@ class LandPlot {
         'purpose': purpose,
         'category': category,
         'planType': planType,
+        'planetType': effectivePlanetType,
+        'externalLoanId': externalLoanId,
+        'lenderName': lenderName,
+        'startDate': startDate,
+        'protectionFeeRate': protectionFeeRate,
+        'protectionFeeAmount': protectionFeeAmount,
+        'penaltiesAmount': penaltiesAmount,
         'structureType': structureType,
         'totalAmount': totalAmount,
         'principalAmount': effectivePrincipal,
@@ -752,12 +877,26 @@ class LandPlot {
         .map(MonthlyBill.fromJson)
         .toList();
     final overdueList = bills.where((b) => b.isOverdue).toList();
+    final name = json['name'] as String? ?? '';
+    final planetType = inferPlanetType(planType, name, json['planetType'] as String?);
     return LandPlot(
       id: json['id'] as String? ?? '',
-      name: json['name'] as String? ?? '',
+      name: name,
       purpose: json['purpose'] as String? ?? 'General Loan',
       category: category,
       planType: planType,
+      planetType: planetType,
+      externalLoanId: json['externalLoanId'] as String? ?? '',
+      lenderName: json['lenderName'] as String? ??
+          (planetType == 'gloan'
+              ? 'Fuse Financing Inc.'
+              : planetType == 'sloan'
+                  ? 'Shopee SLoan'
+                  : ''),
+      startDate: json['startDate'] as String? ?? '',
+      protectionFeeRate: (json['protectionFeeRate'] as num?)?.toDouble() ?? 0,
+      protectionFeeAmount: roundPesos((json['protectionFeeAmount'] as num?) ?? 0),
+      penaltiesAmount: roundPesos((json['penaltiesAmount'] as num?) ?? 0),
       structureType: planType == 'spaylater' ? 'spaylater' : (json['structureType'] as String? ?? 'farm'),
       totalAmount: total,
       principalAmount: roundPesos((json['principalAmount'] as num?) ?? total),

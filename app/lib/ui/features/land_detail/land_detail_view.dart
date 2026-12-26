@@ -370,7 +370,11 @@ class _LandDetailViewState extends State<LandDetailView> {
                                         onScanBill: () => showBillScreenshotImportDialog(
                                           context,
                                           targetLand: land,
-                                          initialProvider: land.isSpayLater ? 'spaylater' : 'sloan',
+                                          initialProvider: land.isSpayLater
+                                              ? 'spaylater'
+                                              : land.isGLoanPlanet
+                                                  ? 'gloan'
+                                                  : 'sloan',
                                         ),
                                         onAddManualBill: () => showAddMonthlyBillDialog(context, land),
                                       ),
@@ -385,7 +389,11 @@ class _LandDetailViewState extends State<LandDetailView> {
                                       onScanBill: () => showBillScreenshotImportDialog(
                                         context,
                                         targetLand: land,
-                                        initialProvider: land.isSpayLater ? 'spaylater' : 'sloan',
+                                        initialProvider: land.isSpayLater
+                                            ? 'spaylater'
+                                            : land.isGLoanPlanet
+                                                ? 'gloan'
+                                                : 'sloan',
                                       ),
                                       onDeleteProduct: (p) =>
                                           _confirmDeleteProduct(controller, land, p),
@@ -434,7 +442,11 @@ class _LandDetailViewState extends State<LandDetailView> {
                                   onScanBill: () => showBillScreenshotImportDialog(
                                     context,
                                     targetLand: land,
-                                    initialProvider: land.isSpayLater ? 'spaylater' : 'sloan',
+                                    initialProvider: land.isSpayLater
+                                        ? 'spaylater'
+                                        : land.isGLoanPlanet
+                                            ? 'gloan'
+                                            : 'sloan',
                                   ),
                                   onAddManualBill: () => showAddMonthlyBillDialog(context, land),
                                 ),
@@ -448,7 +460,11 @@ class _LandDetailViewState extends State<LandDetailView> {
                                 onScanBill: () => showBillScreenshotImportDialog(
                                   context,
                                   targetLand: land,
-                                  initialProvider: land.isSpayLater ? 'spaylater' : 'sloan',
+                                  initialProvider: land.isSpayLater
+                                      ? 'spaylater'
+                                      : land.isGLoanPlanet
+                                          ? 'gloan'
+                                          : 'sloan',
                                 ),
                                 onDeleteProduct: (p) =>
                                     _confirmDeleteProduct(controller, land, p),
@@ -673,6 +689,55 @@ class _InstallmentPlanCard extends StatelessWidget {
                 Icon(Icons.storefront_outlined, size: 15, color: cs.primary),
                 const SizedBox(width: 6),
                 Text(land.shopName, style: tt.labelLarge?.copyWith(color: cs.primary)),
+              ],
+            ),
+          ],
+          if (land.lenderName.isNotEmpty ||
+              land.startDate.isNotEmpty ||
+              land.externalLoanId.isNotEmpty ||
+              land.protectionFeeAmount > 0 ||
+              land.penaltiesAmount > 0) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (land.lenderName.isNotEmpty)
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    avatar: const Icon(Icons.account_balance_outlined, size: 14),
+                    label: Text(land.lenderName, style: tt.labelSmall),
+                  ),
+                if (land.startDate.isNotEmpty)
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    avatar: const Icon(Icons.event_outlined, size: 14),
+                    label: Text('Started ${formatMonthDayYear(land.startDate)}', style: tt.labelSmall),
+                  ),
+                if (land.externalLoanId.isNotEmpty)
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    avatar: const Icon(Icons.tag, size: 14),
+                    label: Text('ID: ${land.externalLoanId}', style: tt.labelSmall),
+                  ),
+                if (land.protectionFeeAmount > 0)
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    avatar: const Icon(Icons.verified_user_outlined, size: 14),
+                    label: Text(
+                      'Protection ${formatPeso(land.protectionFeeAmount)}${land.protectionFeeRate > 0 ? ' (${formatRate(land.protectionFeeRate)}/mo)' : ''}',
+                      style: tt.labelSmall,
+                    ),
+                  ),
+                if (land.penaltiesAmount > 0)
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    avatar: Icon(Icons.warning_amber_outlined, size: 14, color: cs.error),
+                    label: Text(
+                      'Penalties ${formatPeso(land.penaltiesAmount)}',
+                      style: tt.labelSmall?.copyWith(color: cs.error),
+                    ),
+                  ),
               ],
             ),
           ],
@@ -921,7 +986,10 @@ class _LandDetailHeader extends StatelessWidget {
       child: Row(
         children: [
           IconButton(
-            onPressed: () => context.go('/'),
+            tooltip: land.isOnPlanet ? 'Back to ${planetDisplayName(land.effectivePlanetType)}' : 'Back to Map',
+            onPressed: () => context.go(
+              land.isOnPlanet ? '/planets/${land.effectivePlanetType}' : '/',
+            ),
             icon: const Icon(Icons.arrow_back),
           ),
           const SizedBox(width: 6),
@@ -935,6 +1003,37 @@ class _LandDetailHeader extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(land.name, style: isDesktop ? tt.headlineLarge : tt.headlineSmall),
+                    if (land.isOnPlanet)
+                      InkWell(
+                        onTap: () => context.go('/planets/${land.effectivePlanetType}'),
+                        borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: (land.isGLoanPlanet ? const Color(0xFF1A73E8) : cs.primary)
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.public,
+                                size: 12,
+                                color: land.isGLoanPlanet ? const Color(0xFF1A73E8) : cs.primary,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                planetDisplayName(land.effectivePlanetType),
+                                style: tt.labelSmall?.copyWith(
+                                  color: land.isGLoanPlanet ? const Color(0xFF1A73E8) : cs.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     PlanTypeBadge(
                       planType: land.planType,
                       isZeroInterest: land.isZeroInterest,

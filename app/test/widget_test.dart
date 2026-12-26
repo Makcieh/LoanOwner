@@ -511,5 +511,101 @@ Jan Unpaid Due Date 15 Feb 2027 ₱5,622.03
       final afterDelete = store.deleteMonthlyBill(hub.id, addedBill.id);
       expect(afterDelete.bills.any((b) => b.billMonth == '2026-10'), isFalse);
     });
+
+    test('parses GLoan Breakdown & SLoan Outstanding/Details into Planets with dedupe & Paid credit', () {
+      expect(planetStageAssetPath('sloan', 1), 'assets/images/planet_sloan_stage1.png');
+      expect(planetStageAssetPath('sloan', 4), 'assets/images/planet_sloan_stage4.png');
+      expect(planetStageAssetPath('gloan', 1), 'assets/images/planet_gloan_stage1.png');
+      expect(planetStageAssetPath('gloan', 4), 'assets/images/planet_gloan_stage4.png');
+
+      const gloanRaw = '''
+GLoan
+Loan Account ID UQQO1864
+Lender Fuse Financing Inc.
+Interest Rate 4.59%
+Loan Due on December 29, 2026
+Total Amount Due ₱314.06
+Principal Amount PHP 163.26
+Interest Due 150.80
+Penalties Due 0.00
+Amount Paid ₱0.00 out of 2,827.70
+Payment Schedule 0 of 9 paid
+''';
+      final parsedGLoan = BillTextParser.parse(gloanRaw, providerHint: 'gloan');
+      expect(parsedGLoan.provider, 'gloan');
+      expect(parsedGLoan.loans.length, 1);
+      expect(parsedGLoan.loans.first.externalLoanId, 'UQQO1864');
+      expect(parsedGLoan.loans.first.totalPayable, 2827.7);
+      expect(parsedGLoan.loans.first.bills.length, 9);
+
+      const sloanListRaw = '''
+Outstanding Loans
+Withdraw Date: 24 May 2026
+₱9,500
+₱1,280.91 due on every 24th
+5/12 unpaid
+Withdraw Date: 04 Aug 2026
+₱10,000
+₱1,248.33 due on every 4th
+8/12 unpaid
+''';
+      final parsedList = BillTextParser.parse(sloanListRaw, providerHint: 'sloan');
+      expect(parsedList.loans.length, 2);
+      expect(parsedList.loans.first.paidInstallments, 7);
+
+      final store = DemoWorldStore();
+      store.importScannedBill(
+        provider: 'gloan',
+        billingDay: 29,
+        items: const [],
+        bills: const [],
+        loans: parsedGLoan.loans,
+      );
+      store.importScannedBill(
+        provider: 'sloan',
+        billingDay: 24,
+        items: const [],
+        bills: const [],
+        loans: parsedList.loans,
+      );
+      expect(store.lands.length, 3);
+      expect(store.lands.where((l) => l.isGLoanPlanet).length, 1);
+      expect(store.lands.where((l) => l.isSLoanPlanet).length, 2);
+      expect(store.lands.firstWhere((l) => l.startDate == '2026-05-24').stage, 3);
+
+      // Re-scanning detailed SLoan Loan Details syncs the existing May 24 loan instead of duplicating
+      const sloanDetailRaw = '''
+Loan Details
+₱9,500
+Total loan amount
+Start Date 24 May 2026
+Loan Tenure 12 months
+Total Interest Amount ₱5,642.89
+Monthly Interest Rate 4.95%
+Total Fee for Loan Protection ₱228.00
+Monthly Fee for Loan Protection % 0.20%
+Loan ID 2169762811213935663
+Monthly Repayment Details
+12/12, ₱1,280.88
+Due Date: 24 May 2027
+Unpaid
+7/12, ₱1,344.96
+Due Date: 24 Dec 2026
+Paid
+''';
+      final parsedDetail = BillTextParser.parse(sloanDetailRaw, providerHint: 'sloan');
+      store.importScannedBill(
+        provider: 'sloan',
+        billingDay: 24,
+        items: const [],
+        bills: const [],
+        loans: parsedDetail.loans,
+      );
+      expect(store.lands.length, 3); // Still 3 total (no duplicate!)
+      final synced = store.lands.firstWhere((l) => l.startDate == '2026-05-24');
+      expect(synced.externalLoanId, '2169762811213935663');
+      expect(synced.interestRate, 4.95);
+      expect(synced.protectionFeeAmount, 228);
+    });
   });
 }
