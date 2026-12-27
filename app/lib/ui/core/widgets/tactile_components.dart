@@ -4,11 +4,7 @@ import '../theme/loanowner_theme.dart';
 
 /// Official LoanOwner pixel-art logo from the Stitch Sign In design.
 class LoanOwnerLogo extends StatelessWidget {
-  const LoanOwnerLogo({
-    super.key,
-    this.size = 40,
-    this.borderRadius = 10,
-  });
+  const LoanOwnerLogo({super.key, this.size = 40, this.borderRadius = 10});
 
   final double size;
   final double borderRadius;
@@ -27,10 +23,7 @@ class LoanOwnerLogo extends StatelessWidget {
         errorBuilder: (_, _, _) => Container(
           width: size,
           height: size,
-          decoration: BoxDecoration(
-            color: cs.primary,
-            borderRadius: BorderRadius.circular(borderRadius),
-          ),
+          decoration: BoxDecoration(color: cs.primary, borderRadius: BorderRadius.circular(borderRadius)),
           child: Icon(Icons.landscape, color: cs.onPrimary, size: size * 0.55),
         ),
       ),
@@ -69,8 +62,8 @@ class OrchardCard extends StatelessWidget {
         border: Border.all(color: borderColor ?? cs.outlineVariant),
         boxShadow: [
           BoxShadow(
-            color: cs.primary.withValues(alpha: 0.05),
-            blurRadius: 12,
+            color: cs.shadow.withValues(alpha: cs.brightness == Brightness.light ? .045 : .10),
+            blurRadius: 16,
             offset: const Offset(0, 4),
           ),
         ],
@@ -79,25 +72,14 @@ class OrchardCard extends StatelessWidget {
         type: MaterialType.transparency,
         borderRadius: radius,
         clipBehavior: Clip.antiAlias,
-        child: onTap == null
-            ? inner
-            : InkWell(
-                onTap: onTap,
-                borderRadius: radius,
-                child: inner,
-              ),
+        child: onTap == null ? inner : InkWell(onTap: onTap, borderRadius: radius, child: inner),
       ),
     );
   }
 }
 
 class PlanTypeBadge extends StatelessWidget {
-  const PlanTypeBadge({
-    super.key,
-    required this.planType,
-    this.isZeroInterest = false,
-    this.compact = false,
-  });
+  const PlanTypeBadge({super.key, required this.planType, this.isZeroInterest = false, this.compact = false});
 
   final String planType;
   final bool isZeroInterest;
@@ -108,34 +90,23 @@ class PlanTypeBadge extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final (String label, IconData icon, Color bg, Color fg) = switch (planType) {
       'spaylater' => (
-          isZeroInterest ? 'SPayLater · 0%' : 'SPayLater',
-          Icons.shopping_bag_outlined,
-          cs.primaryContainer.withValues(alpha: 0.2),
-          cs.primary,
-        ),
+        isZeroInterest ? 'SPayLater · 0%' : 'SPayLater',
+        Icons.shopping_bag_outlined,
+        cs.primaryContainer.withValues(alpha: 0.2),
+        cs.primary,
+      ),
       'savings' => (
-          'Savings',
-          Icons.savings_outlined,
-          cs.secondaryContainer.withValues(alpha: 0.75),
-          cs.onSecondaryContainer,
-        ),
-      _ => (
-          'Loan',
-          Icons.account_balance_wallet_outlined,
-          cs.surfaceContainer,
-          cs.onSurfaceVariant,
-        ),
+        'Savings',
+        Icons.savings_outlined,
+        cs.secondaryContainer.withValues(alpha: 0.75),
+        cs.onSecondaryContainer,
+      ),
+      _ => ('Loan', Icons.account_balance_wallet_outlined, cs.surfaceContainer, cs.onSurfaceVariant),
     };
 
     return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 7 : 9,
-        vertical: compact ? 2 : 3,
-      ),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-      ),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 9, vertical: compact ? 2 : 3),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(LoanOwnerRadius.full)),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -144,10 +115,10 @@ class PlanTypeBadge extends StatelessWidget {
           Text(
             label,
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: fg,
-                  fontSize: compact ? 10 : 11,
-                  fontWeight: FontWeight.w700,
-                ),
+              color: fg,
+              fontSize: compact ? 10 : 11,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ],
       ),
@@ -156,12 +127,7 @@ class PlanTypeBadge extends StatelessWidget {
 }
 
 class StageBadge extends StatelessWidget {
-  const StageBadge({
-    super.key,
-    required this.stage,
-    required this.label,
-    this.compact = false,
-  });
+  const StageBadge({super.key, required this.stage, required this.label, this.compact = false});
 
   final int stage;
   final String label;
@@ -189,32 +155,18 @@ class StageBadge extends StatelessWidget {
     }
 
     return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 8 : 10,
-        vertical: compact ? 3 : 4,
-      ),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-      ),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10, vertical: compact ? 3 : 4),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(LoanOwnerRadius.full)),
       child: Text(
         'Stage $stage · $label',
-        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              color: fg,
-              fontSize: compact ? 11 : 12,
-            ),
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(color: fg, fontSize: compact ? 11 : 12),
       ),
     );
   }
 }
 
 class OwnerAvatarBubble extends StatelessWidget {
-  const OwnerAvatarBubble({
-    super.key,
-    required this.initials,
-    this.tone = 'primary',
-    this.size = 32,
-  });
+  const OwnerAvatarBubble({super.key, required this.initials, this.tone = 'primary', this.size = 32});
 
   final String initials;
   final String tone;
@@ -248,23 +200,16 @@ class OwnerAvatarBubble extends StatelessWidget {
       ),
       child: Text(
         initials,
-        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              color: fg,
-              fontSize: size * 0.36,
-              fontWeight: FontWeight.w700,
-            ),
+        style: Theme.of(
+          context,
+        ).textTheme.labelMedium?.copyWith(color: fg, fontSize: size * 0.36, fontWeight: FontWeight.w700),
       ),
     );
   }
 }
 
 class OwnerAvatarStack extends StatelessWidget {
-  const OwnerAvatarStack({
-    super.key,
-    required this.owners,
-    this.onAddPressed,
-    this.size = 32,
-  });
+  const OwnerAvatarStack({super.key, required this.owners, this.onAddPressed, this.size = 32});
 
   final List<LandOwnerShare> owners;
   final VoidCallback? onAddPressed;
@@ -321,12 +266,7 @@ class OwnerAvatarStack extends StatelessWidget {
 }
 
 class OrchardProgressBar extends StatelessWidget {
-  const OrchardProgressBar({
-    super.key,
-    required this.value,
-    this.color,
-    this.height = 10,
-  });
+  const OrchardProgressBar({super.key, required this.value, this.color, this.height = 10});
 
   final double value;
   final Color? color;
@@ -336,29 +276,18 @@ class OrchardProgressBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final clamped = value.clamp(0.0, 1.0);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-      child: Container(
-        height: height,
-        width: double.infinity,
-        color: cs.surfaceContainer,
-        child: TweenAnimationBuilder<double>(
-          tween: Tween<double>(end: clamped),
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOutCubic,
-          builder: (context, animatedValue, _) {
-            return FractionallySizedBox(
-              alignment: Alignment.centerLeft,
-              widthFactor: animatedValue,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: color ?? cs.primary,
-                  borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-                ),
-              ),
-            );
-          },
-        ),
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: clamped),
+      duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 250),
+      curve: Curves.easeOutCubic,
+      builder: (context, progress, _) => LinearProgressIndicator(
+        value: progress,
+        minHeight: height,
+        borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
+        color: color ?? cs.primary,
+        backgroundColor: cs.surfaceContainerHigh,
+        stopIndicatorRadius: 0,
+        trackGap: 0,
       ),
     );
   }
@@ -379,47 +308,41 @@ class OrchardSegmentedTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainer,
-        borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var i = 0; i < labels.length; i++)
-            Flexible(
-              child: GestureDetector(
-                onTap: () => onSelected(i),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 120),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: i == selectedIndex ? cs.surfaceContainerLowest : Colors.transparent,
+    return Material(
+      color: cs.surfaceContainer,
+      borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < labels.length; i++)
+              Flexible(
+                child: Semantics(
+                  selected: i == selectedIndex,
+                  button: true,
+                  child: Material(
                     borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-                    boxShadow: i == selectedIndex
-                        ? [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.06),
-                              blurRadius: 6,
-                              offset: const Offset(0, 2),
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Text(
-                    labels[i],
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: i == selectedIndex ? cs.onSurface : cs.onSurfaceVariant,
+                    color: i == selectedIndex ? cs.surfaceContainerLowest : Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
+                      onTap: () => onSelected(i),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+                        child: Text(
+                          labels[i],
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                            color: i == selectedIndex ? cs.primary : cs.onSurfaceVariant,
+                          ),
                         ),
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -442,37 +365,35 @@ class OrchardFilterChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected ? cs.primary : cs.surfaceContainerLowest,
-          borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-          border: Border.all(
-            color: selected ? cs.primary : cs.outlineVariant,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(
-                icon,
-                size: 16,
-                color: selected ? cs.onPrimary : cs.onSurfaceVariant,
-              ),
-              const SizedBox(width: 6),
-            ],
-            Text(
-              label,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: selected ? cs.onPrimary : cs.onSurface,
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Material(
+        color: selected ? cs.primary : cs.surfaceContainerLowest,
+        shape: StadiumBorder(side: BorderSide(color: selected ? cs.primary : cs.outlineVariant)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 16, color: selected ? cs.onPrimary : cs.onSurfaceVariant),
+                  const SizedBox(width: 6),
+                ],
+                Flexible(
+                  child: Text(
+                    label,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.labelMedium?.copyWith(color: selected ? cs.onPrimary : cs.onSurface),
                   ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -485,6 +406,7 @@ class MetricSummaryCard extends StatelessWidget {
     required this.label,
     required this.value,
     required this.subtitle,
+    this.icon,
     this.valueColor,
     this.onTap,
   });
@@ -492,6 +414,7 @@ class MetricSummaryCard extends StatelessWidget {
   final String label;
   final String value;
   final String subtitle;
+  final IconData? icon;
   final Color? valueColor;
   final VoidCallback? onTap;
 
@@ -499,32 +422,71 @@ class MetricSummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    return OrchardCard(
-      onTap: onTap,
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            label,
-            style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant),
+    final accent = valueColor ?? cs.primary;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 220;
+        return OrchardCard(
+          onTap: onTap,
+          padding: EdgeInsets.all(compact ? 13 : 18),
+          borderRadius: LoanOwnerRadius.lg,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (icon != null && !compact) ...[
+                    Icon(icon, color: accent, size: 19),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: Text(label, style: tt.labelLarge?.copyWith(color: cs.onSurfaceVariant)),
+                  ),
+                  if (onTap != null) Icon(Icons.arrow_forward_rounded, size: 16, color: cs.onSurfaceVariant),
+                ],
+              ),
+              const SizedBox(height: 10),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  value,
+                  style: tt.displayMedium?.copyWith(
+                    color: valueColor ?? cs.onSurface,
+                    fontSize: compact ? 24 : 30,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(subtitle, style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+            ],
           ),
-          const SizedBox(height: 6),
-          Text(
-            value,
-            style: tt.displayMedium?.copyWith(
-              color: valueColor ?? cs.onSurface,
-              fontSize: 30,
-            ),
+        );
+      },
+    );
+  }
+}
+
+class AuthBrandHeader extends StatelessWidget {
+  const AuthBrandHeader({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final tt = Theme.of(context).textTheme;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const LoanOwnerLogo(size: 58, borderRadius: 15),
+        const SizedBox(width: 14),
+        Flexible(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('LoanOwner', style: tt.headlineLarge),
+              Text('Every payment builds your world.', style: tt.bodySmall),
+            ],
           ),
-          const SizedBox(height: 4),
-          Text(
-            subtitle,
-            style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

@@ -33,9 +33,7 @@ class _SignUpViewState extends State<SignUpView> {
     final password = _passwordController.text;
     if (name.length < 2 || !email.contains('@') || password.length < 8) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter your name, a valid email, and an 8+ character password.'),
-        ),
+        const SnackBar(content: Text('Please enter your name, a valid email, and an 8+ character password.')),
       );
       return;
     }
@@ -75,25 +73,15 @@ class _SignUpViewState extends State<SignUpView> {
           }
 
           return SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-              child: Center(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 440),
                   child: Column(
                     children: [
-                      const LoanOwnerLogo(size: 80, borderRadius: 20),
-                      const SizedBox(height: 10),
-                      Text('LoanOwner', style: Theme.of(context).textTheme.headlineLarge),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Every payment builds your world — turn loans into living land.',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
-                            ),
-                      ),
-                      const SizedBox(height: 22),
+                      const AuthBrandHeader(),
+                      const SizedBox(height: 24),
                       _buildFormCard(context, isDesktop: false),
                       if (ApkDownloadConfig.shouldShowWebQr) ...[
                         const SizedBox(height: 16),
@@ -116,118 +104,127 @@ class _SignUpViewState extends State<SignUpView> {
     final tt = Theme.of(context).textTheme;
 
     return OrchardCard(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('Claim your first plot', style: tt.headlineMedium),
-          const SizedBox(height: 6),
-          Text(
-            isDesktop
-                ? 'Create your LoanOwner account and start building your world today.'
-                : 'Create your account to grow Farms, Houses, Hotels, and Orchards as you pay off goals.',
-            style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
-          ),
-          if (controller.errorMessage != null) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: cs.errorContainer,
-                borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
+      padding: EdgeInsets.all(isDesktop ? 26 : 18),
+      child: AutofillGroup(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Claim your first plot', style: tt.headlineMedium),
+            const SizedBox(height: 6),
+            Text(
+              isDesktop
+                  ? 'Create your LoanOwner account and start building your world today.'
+                  : 'Create your account to grow Farms, Houses, Hotels, and Orchards as you pay off goals.',
+              style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+            ),
+            if (controller.errorMessage != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: cs.errorContainer,
+                  borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
+                ),
+                child: Text(
+                  controller.errorMessage!,
+                  style: tt.bodySmall?.copyWith(color: cs.onErrorContainer),
+                ),
               ),
-              child: Text(
-                controller.errorMessage!,
-                style: tt.bodySmall?.copyWith(color: cs.onErrorContainer),
+            ],
+            const SizedBox(height: 18),
+            Text('Full name', style: tt.labelLarge),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _nameController,
+              autofillHints: const [AutofillHints.name],
+              textInputAction: TextInputAction.next,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                hintText: 'Your full name',
+                prefixIcon: Icon(Icons.person_outline, size: 20),
               ),
+            ),
+            const SizedBox(height: 14),
+            Text('Email address', style: tt.labelLarge),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _emailController,
+              autofillHints: const [AutofillHints.email],
+              autocorrect: false,
+              textInputAction: TextInputAction.next,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(
+                hintText: 'you@example.com',
+                prefixIcon: Icon(Icons.mail_outline, size: 20),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text('Create password', style: tt.labelLarge),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _passwordController,
+              autofillHints: const [AutofillHints.newPassword],
+              autocorrect: false,
+              enableSuggestions: false,
+              obscureText: _obscurePassword,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => controller.isLoading ? null : _submit(),
+              decoration: InputDecoration(
+                hintText: 'At least 8 characters',
+                prefixIcon: const Icon(Icons.lock_outline, size: 20),
+                suffixIcon: IconButton(
+                  tooltip: _obscurePassword ? 'Show password' : 'Hide password',
+                  onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                  icon: Icon(
+                    _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                    size: 20,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Icon(Icons.group_add_outlined, size: 16, color: cs.secondary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Invite co-owners or lenders anytime after setup.',
+                    style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: controller.isLoading ? null : _submit,
+              icon: const Icon(Icons.add_location_alt, size: 18),
+              label: Text(controller.isLoading ? 'Creating account...' : 'Create Account & Claim Land'),
+            ),
+            const SizedBox(height: 18),
+            Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                Text('Already own land?', style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
+                TextButton(
+                  onPressed: () {
+                    controller.clearError();
+                    context.go('/sign-in');
+                  },
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('Sign in'),
+                ),
+              ],
             ),
           ],
-          const SizedBox(height: 18),
-          Text('Full name', style: tt.labelLarge),
-          const SizedBox(height: 6),
-          TextField(
-            controller: _nameController,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(
-              hintText: 'Your full name',
-              prefixIcon: Icon(Icons.person_outline, size: 20),
-            ),
-          ),
-          const SizedBox(height: 14),
-          Text('Email address', style: tt.labelLarge),
-          const SizedBox(height: 6),
-          TextField(
-            controller: _emailController,
-            keyboardType: TextInputType.emailAddress,
-            decoration: const InputDecoration(
-              hintText: 'you@example.com',
-              prefixIcon: Icon(Icons.mail_outline, size: 20),
-            ),
-          ),
-          const SizedBox(height: 14),
-          Text('Create password', style: tt.labelLarge),
-          const SizedBox(height: 6),
-          TextField(
-            controller: _passwordController,
-            obscureText: _obscurePassword,
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) => controller.isLoading ? null : _submit(),
-            decoration: InputDecoration(
-              hintText: 'At least 8 characters',
-              prefixIcon: const Icon(Icons.lock_outline, size: 20),
-              suffixIcon: IconButton(
-                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                icon: Icon(
-                  _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-                  size: 20,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Icon(Icons.group_add_outlined, size: 16, color: cs.secondary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Invite co-owners or lenders anytime after setup.',
-                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          FilledButton.icon(
-            onPressed: controller.isLoading ? null : _submit,
-            icon: const Icon(Icons.add_location_alt, size: 18),
-            label: Text(
-              controller.isLoading ? 'Creating account...' : 'Create Account & Claim Land',
-            ),
-          ),
-          const SizedBox(height: 18),
-          Wrap(
-            alignment: WrapAlignment.center,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 4,
-            runSpacing: 4,
-            children: [
-              Text('Already own land?', style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
-              TextButton(
-                onPressed: () {
-                  controller.clearError();
-                  context.go('/sign-in');
-                },
-                style: TextButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: const Text('Sign in'),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -260,17 +257,14 @@ class _SignUpShowcasePane extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('LoanOwner', style: tt.headlineMedium),
-                        Text(
-                          'Living Loan & Savings World',
-                          style: tt.bodySmall?.copyWith(color: cs.primary),
-                        ),
+                        Text('Living Loan & Savings World', style: tt.bodySmall?.copyWith(color: cs.primary)),
                       ],
                     ),
                   ],
                 ),
                 const SizedBox(height: 28),
                 Text(
-                  'Every payment builds your world — turn loans into living land.',
+                  'Every payment builds your world.',
                   style: tt.displayMedium?.copyWith(fontSize: 34, height: 1.18),
                 ),
                 const SizedBox(height: 14),

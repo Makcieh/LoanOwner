@@ -235,17 +235,17 @@ class _GLoanScreenshotExamples extends StatelessWidget {
   Widget build(BuildContext context) {
     const gcashBlue = Color(0xFF007DFE);
     return _PhoneMockupFrame(
-      badge: 'Recommended · Single Screenshot',
-      badgeColor: gcashBlue,
+      badge: 'One screenshot',
+      badgeColor: Theme.of(context).colorScheme.tertiary,
       title: 'GLoan Account (Breakdown Expanded)',
-      path: 'GCash → Borrow → GLoan → Tap Loan → Expand "View Breakdown of Charges"',
+      path: 'GCash / Borrow / GLoan / Your loan',
       appBarColor: gcashBlue,
       appBarFg: Colors.white,
       appBarTitle: 'GLoan',
       callouts: const [
-        _CalloutChip(ok: true, text: 'Tap "View Breakdown of Charges" so Principal & Interest show'),
-        _CalloutChip(ok: true, text: 'Include "Amount Paid" & "Payment Schedule (0 of 9 paid)"'),
-        _CalloutChip(ok: false, text: 'No need to include bottom legal footer or phone number'),
+        _CalloutChip(ok: true, text: 'Keep the principal and interest rows visible.'),
+        _CalloutChip(ok: true, text: 'Scroll down to include the number of installments paid.'),
+        _CalloutChip(ok: false, text: 'Crop out your phone number and the legal footer.'),
       ],
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -289,9 +289,9 @@ class _GLoanScreenshotExamples extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
-          const _MockSubheader(text: 'View Breakdown of Charges  ⌃  (EXPAND THIS!)'),
+          const _MockSubheader(text: 'Breakdown of Charges'),
           const _MockRow(left: 'Principal Amount', right: 'PHP 163.26', highlight: true),
-          const _MockRow(left: 'Interest Due (1.59%)', right: '150.80', highlight: true),
+          const _MockRow(left: 'Interest Due', right: '150.80', highlight: true),
           const _MockRow(left: 'Penalties Due', right: '0.00'),
           const _MockRow(left: 'Amount Paid', right: '₱0.00 out of 2,827.70', highlight: true),
           const _MockRow(left: 'Payment Schedule', right: '0 of 9 paid  >', highlight: true),
@@ -437,7 +437,7 @@ class _CalloutChip extends StatelessWidget {
         Icon(
           ok ? Icons.check_circle : Icons.info_outline,
           size: 14,
-          color: ok ? const Color(0xFF2E7D32) : cs.primary,
+          color: ok ? cs.secondary : cs.primary,
         ),
         const SizedBox(width: 6),
         Expanded(
@@ -542,17 +542,16 @@ class _MockRow extends StatelessWidget {
           color: highlight ? const Color(0xFF66BB6A) : const Color(0xFFE5E7EB),
         ),
       ),
-      child: Row(
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 6,
+        runSpacing: 2,
         children: [
-          Expanded(
-            child: Text(
-              left,
-              style: const TextStyle(color: Color(0xFF1F2937), fontSize: 9.5),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+          Text(
+            left,
+            style: const TextStyle(color: Color(0xFF1F2937), fontSize: 9.5),
           ),
-          const SizedBox(width: 6),
           Text(
             right,
             style: const TextStyle(

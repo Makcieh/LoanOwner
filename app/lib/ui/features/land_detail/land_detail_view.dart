@@ -973,112 +973,26 @@ class _LandDetailHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-    final coNames = land.owners.where((o) => !o.isSelf).map((o) => o.name).join(', ');
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: cs.surface,
-        border: Border(bottom: BorderSide(color: cs.outlineVariant)),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: land.isOnPlanet ? 'Back to ${planetDisplayName(land.effectivePlanetType)}' : 'Back to Map',
-            onPressed: () => context.go(
-              land.isOnPlanet ? '/planets/${land.effectivePlanetType}' : '/',
-            ),
-            icon: const Icon(Icons.arrow_back),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(land.name, style: isDesktop ? tt.headlineLarge : tt.headlineSmall),
-                    if (land.isOnPlanet)
-                      InkWell(
-                        onTap: () => context.go('/planets/${land.effectivePlanetType}'),
-                        borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: (land.isGLoanPlanet ? const Color(0xFF1A73E8) : cs.primary)
-                                .withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.public,
-                                size: 12,
-                                color: land.isGLoanPlanet ? const Color(0xFF1A73E8) : cs.primary,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                planetDisplayName(land.effectivePlanetType),
-                                style: tt.labelSmall?.copyWith(
-                                  color: land.isGLoanPlanet ? const Color(0xFF1A73E8) : cs.primary,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    PlanTypeBadge(
-                      planType: land.planType,
-                      isZeroInterest: land.isZeroInterest,
-                      compact: !isDesktop,
-                    ),
-                    StageBadge(stage: land.stage, label: land.stageLabel),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  coNames.isNotEmpty
-                      ? '${structureDisplayName(land.structureType)} · Shared with $coNames · Next due ${land.dueDateLabel}'
-                      : '${structureDisplayName(land.structureType)} · ${land.owners.length} ${land.owners.length == 1 ? 'Owner' : 'Owners'} · Due ${land.dueDateLabel}',
-                  style: tt.bodySmall,
-                ),
-              ],
-            ),
-          ),
-          if (isDesktop) ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-                border: Border.all(color: cs.outlineVariant),
-              ),
-              child: Text(
-                '${formatPeso(land.remainingAmount)} remaining',
-                style: LoanOwnerTheme.monoMd(context, color: cs.primary),
-              ),
-            ),
-            const SizedBox(width: 6),
+    final planet = land.effectivePlanetType;
+    final destination = land.isOnPlanet ? planetDisplayName(planet) : 'Map';
+    return OrchardPageHeader(
+      title: land.name,
+      icon: Icons.landscape_outlined,
+      backLabel: 'Back to $destination',
+      backRoute: land.isOnPlanet ? '/planets/$planet' : '/',
+      subtitle: '${structureDisplayName(land.structureType)} · ${land.isDone ? 'Completed' : '${formatPeso(land.remainingAmount)} remaining'}',
+      action: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (isDesktop)
+          IconButton(tooltip: 'Edit land', onPressed: onEdit, icon: const Icon(Icons.edit_outlined)),
+        PopupMenuButton<String>(
+          tooltip: 'Land options',
+          onSelected: (choice) => choice == 'edit' ? onEdit() : onDelete(),
+          itemBuilder: (context) => [
+            if (!isDesktop) const PopupMenuItem(value: 'edit', child: Text('Edit land')),
+            PopupMenuItem(value: 'delete', child: Text('Delete land', style: TextStyle(color: Theme.of(context).colorScheme.error))),
           ],
-          IconButton(
-            tooltip: 'Edit land',
-            onPressed: onEdit,
-            icon: const Icon(Icons.edit_outlined),
-          ),
-          IconButton(
-            tooltip: 'Delete land',
-            onPressed: onDelete,
-            icon: Icon(Icons.delete_outline, color: cs.error),
-          ),
-        ],
-      ),
+        ),
+      ]),
     );
   }
 }
@@ -1097,11 +1011,23 @@ class _IslandProgressHero extends StatelessWidget {
       padding: const EdgeInsets.all(20),
       child: Column(
         children: [
+          Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            PlanTypeBadge(planType: land.planType, isZeroInterest: land.isZeroInterest),
+            StageBadge(stage: land.stage, label: land.stageLabel),
+            if (land.isOnPlanet)
+              ActionChip(
+                avatar: const Icon(Icons.public, size: 16),
+                onPressed: () => context.go('/planets/${land.effectivePlanetType}'),
+                label: Text(planetDisplayName(land.effectivePlanetType)),
+              ),
+          ]),
+          if (land.owners.any((owner) => !owner.isSelf))
+            Text('Shared with ${land.owners.where((owner) => !owner.isSelf).map((owner) => owner.name).join(', ')}', style: tt.bodySmall),
           FloatingLandIsland(
             structureType: land.structureType,
             stage: land.stage,
             owners: land.owners,
-            height: land.isSpayLater ? 270 : 210,
+            height: land.isSpayLater ? 230 : 185,
             maxCaretakers: land.isSpayLater ? 6 : 4,
           ),
           const SizedBox(height: 12),

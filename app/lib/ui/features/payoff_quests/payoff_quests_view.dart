@@ -55,7 +55,11 @@ class _PayoffQuestsViewState extends State<PayoffQuestsView> {
 
         return Column(
           children: [
-            _QuestsHeader(isDesktop: isDesktop),
+            OrchardPageHeader(
+              title: 'Payoff Quests', icon: Icons.emoji_events_outlined,
+              subtitle: isDesktop ? 'Complete milestones and claim XP for world upgrades.' : 'Milestones and rewards',
+              action: IconButton.filledTonal(tooltip: 'World Upgrades', onPressed: () => context.go('/upgrades'), icon: const Icon(Icons.auto_awesome_outlined)),
+            ),
             Expanded(
               child: SingleChildScrollView(
                 padding: EdgeInsets.symmetric(
@@ -308,60 +312,6 @@ class _PayoffQuestsViewState extends State<PayoffQuestsView> {
   }
 }
 
-class _QuestsHeader extends StatelessWidget {
-  const _QuestsHeader({required this.isDesktop});
-
-  final bool isDesktop;
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = LoanOwnerScope.of(context);
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: cs.surface,
-        border: Border(bottom: BorderSide(color: cs.outlineVariant)),
-      ),
-      child: Row(
-        children: [
-          if (!isDesktop) ...[
-            const LoanOwnerLogo(size: 36, borderRadius: 10),
-            const SizedBox(width: 10),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isDesktop ? 'Payoff Quests' : 'LoanOwner',
-                  style: isDesktop ? tt.headlineLarge : tt.titleMedium,
-                ),
-                Text(
-                  isDesktop
-                      ? 'Complete payoff milestones to earn XP and unlock new world upgrades.'
-                      : '${controller.lands.length} Lands · Level ${controller.user.worldLevel}',
-                  style: tt.bodySmall,
-                ),
-              ],
-            ),
-          ),
-          FilledButton.icon(
-            onPressed: () => context.go('/create'),
-            style: FilledButton.styleFrom(
-              padding: EdgeInsets.symmetric(horizontal: isDesktop ? 16 : 10, vertical: 10),
-            ),
-            icon: const Icon(Icons.add_location_alt, size: 16),
-            label: Text(isDesktop ? 'Claim New Land' : 'Claim'),
-          ),
-          if (!isDesktop) const MobileAccountMenuButton(),
-        ],
-      ),
-    );
-  }
-}
 
 class _QuestCard extends StatelessWidget {
   const _QuestCard({required this.quest, required this.icon});

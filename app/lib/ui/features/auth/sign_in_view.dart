@@ -29,11 +29,9 @@ class _SignInViewState extends State<SignInView> {
     final email = _emailController.text.trim();
     final password = _passwordController.text;
     if (!email.contains('@') || password.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter your email address and password.'),
-        ),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Please enter your email address and password.')));
       return;
     }
     final controller = LoanOwnerScope.of(context);
@@ -71,14 +69,14 @@ class _SignInViewState extends State<SignInView> {
           }
 
           return SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-              child: Center(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 440),
                   child: Column(
                     children: [
-                      const _AuthBrandHeader(),
+                      const AuthBrandHeader(),
                       const SizedBox(height: 24),
                       _buildFormCard(context, isDesktop: false),
                       if (ApkDownloadConfig.shouldShowWebQr) ...[
@@ -102,148 +100,135 @@ class _SignInViewState extends State<SignInView> {
     final tt = Theme.of(context).textTheme;
 
     return OrchardCard(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('Welcome back', style: tt.headlineMedium),
-          const SizedBox(height: 6),
-          Text(
-            isDesktop
-                ? 'Sign in to tend your lands, log payments, and check upcoming quests.'
-                : 'Sign in to tend your lands, log payments, and level up your plots.',
-            style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
-          ),
-          if (controller.errorMessage != null) ...[
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: cs.errorContainer,
-                borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-              ),
-              child: Text(
-                controller.errorMessage!,
-                style: tt.bodySmall?.copyWith(color: cs.onErrorContainer),
-              ),
-            ),
-          ],
-          const SizedBox(height: 20),
-          Text('Email address', style: tt.labelLarge),
-          const SizedBox(height: 6),
-          TextField(
-            controller: _emailController,
-            keyboardType: TextInputType.emailAddress,
-            textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              hintText: 'you@example.com',
-              prefixIcon: Icon(Icons.mail_outline, size: 20),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              Text('Password', style: tt.labelLarge),
-              TextButton(
-                onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Contact support or create a new account to reset your password.'),
-                    ),
-                  );
-                },
-                style: TextButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: const Text('Forgot password?'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          TextField(
-            controller: _passwordController,
-            obscureText: _obscurePassword,
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) => controller.isLoading ? null : _submit(),
-            decoration: InputDecoration(
-              hintText: 'Enter your password',
-              prefixIcon: const Icon(Icons.lock_outline, size: 20),
-              suffixIcon: IconButton(
-                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                icon: Icon(
-                  _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-                  size: 20,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 20),
-          FilledButton.icon(
-            onPressed: controller.isLoading ? null : _submit,
-            icon: const Icon(Icons.login, size: 18),
-            label: Text(controller.isLoading ? 'Signing in...' : 'Sign In to Your World'),
-          ),
-          if (!controller.isApiConfigured) ...[
-            const SizedBox(height: 10),
+      padding: EdgeInsets.all(isDesktop ? 26 : 18),
+      child: AutofillGroup(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Welcome back', style: tt.headlineMedium),
+            const SizedBox(height: 6),
             Text(
-              'Offline mode: data is saved locally on this device.',
-              textAlign: TextAlign.center,
-              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              isDesktop
+                  ? 'Sign in to tend your lands, log payments, and check upcoming quests.'
+                  : 'Sign in to tend your lands, log payments, and level up your plots.',
+              style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
             ),
-          ],
-          const SizedBox(height: 20),
-          Wrap(
-            alignment: WrapAlignment.center,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 4,
-            runSpacing: 4,
-            children: [
-              Text('New to LoanOwner?', style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
-              TextButton(
-                onPressed: () {
-                  controller.clearError();
-                  context.go('/sign-up');
-                },
-                style: TextButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            if (controller.errorMessage != null) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: cs.errorContainer,
+                  borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
                 ),
-                child: const Text('Create an account'),
+                child: Text(
+                  controller.errorMessage!,
+                  style: tt.bodySmall?.copyWith(color: cs.onErrorContainer),
+                ),
               ),
             ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _AuthBrandHeader extends StatelessWidget {
-  const _AuthBrandHeader();
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-    return Column(
-      children: [
-        const LoanOwnerLogo(size: 84, borderRadius: 20),
-        const SizedBox(height: 12),
-        Text('LoanOwner', style: tt.headlineLarge),
-        const SizedBox(height: 4),
-        Text(
-          'Every payment builds your world — turn loans into living land.',
-          textAlign: TextAlign.center,
-          style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+            const SizedBox(height: 20),
+            Text('Email address', style: tt.labelLarge),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _emailController,
+              autofillHints: const [AutofillHints.email],
+              autocorrect: false,
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                hintText: 'you@example.com',
+                prefixIcon: Icon(Icons.mail_outline, size: 20),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text('Password', style: tt.labelLarge),
+                TextButton(
+                  onPressed: () {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Password reset is unavailable in this app. Contact support for help with your account.',
+                        ),
+                      ),
+                    );
+                  },
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('Forgot password?'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _passwordController,
+              autofillHints: const [AutofillHints.password],
+              autocorrect: false,
+              enableSuggestions: false,
+              obscureText: _obscurePassword,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => controller.isLoading ? null : _submit(),
+              decoration: InputDecoration(
+                hintText: 'Enter your password',
+                prefixIcon: const Icon(Icons.lock_outline, size: 20),
+                suffixIcon: IconButton(
+                  tooltip: _obscurePassword ? 'Show password' : 'Hide password',
+                  onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                  icon: Icon(
+                    _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                    size: 20,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: controller.isLoading ? null : _submit,
+              icon: const Icon(Icons.login, size: 18),
+              label: Text(controller.isLoading ? 'Signing in...' : 'Sign In to Your World'),
+            ),
+            if (!controller.isApiConfigured) ...[
+              const SizedBox(height: 10),
+              Text(
+                'Offline mode · Your data stays on this device.',
+                textAlign: TextAlign.center,
+                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+            ],
+            const SizedBox(height: 20),
+            Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                Text('New to LoanOwner?', style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
+                TextButton(
+                  onPressed: () {
+                    controller.clearError();
+                    context.go('/sign-up');
+                  },
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('Create an account'),
+                ),
+              ],
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -275,17 +260,14 @@ class _SignInShowcasePane extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('LoanOwner', style: tt.headlineMedium),
-                        Text(
-                          'Living Loan & Savings World',
-                          style: tt.bodySmall?.copyWith(color: cs.primary),
-                        ),
+                        Text('Living Loan & Savings World', style: tt.bodySmall?.copyWith(color: cs.primary)),
                       ],
                     ),
                   ],
                 ),
                 const SizedBox(height: 28),
                 Text(
-                  'Every payment builds your world — turn loans into living land.',
+                  'Every payment builds your world.',
                   style: tt.displayMedium?.copyWith(fontSize: 34, height: 1.18),
                 ),
                 const SizedBox(height: 14),

@@ -56,19 +56,23 @@ class _LogPaymentViewState extends State<LogPaymentView> {
   Widget build(BuildContext context) {
     final controller = LoanOwnerScope.of(context);
     final lands = controller.lands;
-    final selectedLand = (_selectedLandId != null ? controller.findLand(_selectedLandId!) : null) ??
+    final selectedLand =
+        (_selectedLandId != null ? controller.findLand(_selectedLandId!) : null) ??
         (lands.isNotEmpty ? lands.first : null);
     final selectedPayerId =
         _selectedCaretakerId ?? (controller.caretakers.isNotEmpty ? controller.caretakers.first.id : null);
 
     if (selectedLand == null) {
-      final isDesktop = isDesktopShell(context);
       return Column(
         children: [
-          _LogPaymentHeader(isDesktop: isDesktop, projectedXp: 0),
+          const OrchardPageHeader(
+            title: 'Log Payment',
+            subtitle: 'Payments and savings',
+            icon: Icons.payments_outlined,
+          ),
           Expanded(
             child: Center(
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 420),
@@ -83,10 +87,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                           showCaretakers: false,
                         ),
                         const SizedBox(height: 12),
-                        Text(
-                          'No lands planted yet',
-                          style: Theme.of(context).textTheme.headlineSmall,
-                        ),
+                        Text('No lands planted yet', style: Theme.of(context).textTheme.headlineSmall),
                         const SizedBox(height: 6),
                         Text(
                           'Claim your first loan or savings land before logging payments.',
@@ -127,13 +128,16 @@ class _LogPaymentViewState extends State<LogPaymentView> {
         final useSidePreview = constraints.maxWidth >= 780;
         return Column(
           children: [
-            _LogPaymentHeader(isDesktop: isDesktop, projectedXp: projectedXp),
+            OrchardPageHeader(
+              title: 'Log Payment',
+              icon: Icons.payments_outlined,
+              subtitle: 'Record a payment or savings deposit',
+              trailingText: projectedXp > 0 ? '+$projectedXp XP' : null,
+              positive: true,
+            ),
             Expanded(
               child: SingleChildScrollView(
-                padding: EdgeInsets.symmetric(
-                  horizontal: isDesktop ? 28 : 16,
-                  vertical: isDesktop ? 24 : 16,
-                ),
+                padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 16, vertical: isDesktop ? 24 : 16),
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1200),
@@ -169,15 +173,6 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                         : Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              _buildPreviewCard(
-                                context,
-                                controller,
-                                selectedLand,
-                                selectedPayerId,
-                                projectedStage,
-                                showCta: false,
-                              ),
-                              const SizedBox(height: 16),
                               _buildFormSteps(
                                 context,
                                 controller,
@@ -185,6 +180,15 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                                 selectedLand,
                                 selectedPayerId,
                                 isDesktop: false,
+                              ),
+                              const SizedBox(height: 16),
+                              _buildPreviewCard(
+                                context,
+                                controller,
+                                selectedLand,
+                                selectedPayerId,
+                                projectedStage,
+                                showCta: false,
                               ),
                               const SizedBox(height: 18),
                               _buildConfirmCta(context, controller, selectedLand, selectedPayerId),
@@ -278,9 +282,9 @@ class _LogPaymentViewState extends State<LogPaymentView> {
               spacing: 8,
               runSpacing: 4,
               children: [
-                Text(showCta ? 'Projected Payoff' : 'Payoff Progress', style: tt.labelLarge),
+                Text('After payment', style: tt.labelLarge),
                 Text(
-                  '${land.progressPercent}% → ${projected.percent}%',
+                  '${formatPeso(math.max(0.0, land.remainingAmount - math.max(0.0, _amount)))} left · ${projected.percent}%',
                   style: LoanOwnerTheme.monoMd(context, color: cs.primary),
                 ),
               ],
@@ -291,10 +295,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
             value: projected.percent / 100,
             color: projected.percent >= 100 ? cs.secondary : cs.primary,
           ),
-          if (showCta) ...[
-            const SizedBox(height: 18),
-            _buildConfirmCta(context, controller, land, payerId),
-          ],
+          if (showCta) ...[const SizedBox(height: 18), _buildConfirmCta(context, controller, land, payerId)],
         ],
       ),
     );
@@ -340,8 +341,8 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                     final msg = e is ApiException
                         ? e.message
                         : e is StateError
-                            ? e.message
-                            : 'Unable to log payment right now.';
+                        ? e.message
+                        : 'Unable to log payment right now.';
                     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
                   } finally {
                     if (mounted) setState(() => _submitting = false);
@@ -352,8 +353,8 @@ class _LogPaymentViewState extends State<LogPaymentView> {
             land.isDone
                 ? 'Already Paid Off'
                 : _submitting
-                    ? 'Logging...'
-                    : 'Confirm & Log Payment',
+                ? 'Logging...'
+                : 'Confirm & Log Payment',
           ),
         ),
         if (_loggedSuccess) ...[
@@ -374,10 +375,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                     style: tt.labelMedium?.copyWith(color: cs.onSecondaryContainer),
                   ),
                 ),
-                TextButton(
-                  onPressed: () => context.go('/'),
-                  child: const Text('View Map'),
-                ),
+                TextButton(onPressed: () => context.go('/'), child: const Text('View Map')),
               ],
             ),
           ),
@@ -415,7 +413,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                     isDesktop ? '1. Select Land Plot' : '1. Which land are you paying?',
                     style: tt.titleLarge,
                   ),
-                  Text('${lands.length} active plots', style: tt.bodySmall),
+                  Text('${lands.length} ${lands.length == 1 ? 'plot' : 'plots'}', style: tt.bodySmall),
                 ],
               ),
               const SizedBox(height: 12),
@@ -425,7 +423,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 children: [
                   for (final land in lands)
                     SizedBox(
-                      width: isDesktop ? 210 : 155,
+                      width: isDesktop ? 224 : double.infinity,
                       child: OrchardCard(
                         onTap: () {
                           setState(() {
@@ -446,8 +444,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                         backgroundColor: selectedLand.id == land.id
                             ? cs.surfaceContainerLow
                             : cs.surfaceContainerLowest,
-                        borderColor:
-                            selectedLand.id == land.id ? cs.primary : cs.outlineVariant,
+                        borderColor: selectedLand.id == land.id ? cs.primary : cs.outlineVariant,
                         child: Row(
                           children: [
                             Image.asset(
@@ -502,7 +499,10 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 runSpacing: 4,
                 children: [
                   Text(isDesktop ? '2. Amount & Owner' : '2. Payment amount', style: tt.titleLarge),
-                  Text('Instant XP boost', style: tt.bodySmall?.copyWith(color: cs.secondary)),
+                  Text(
+                    '${formatPeso(selectedLand.remainingAmount)} left',
+                    style: tt.bodySmall?.copyWith(color: cs.primary),
+                  ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -511,9 +511,16 @@ class _LogPaymentViewState extends State<LogPaymentView> {
               TextField(
                 controller: _amountController,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                style: LoanOwnerTheme.monoMd(context),
+                style: tt.headlineMedium,
                 onChanged: (_) => setState(() => _loggedSuccess = false),
-                decoration: const InputDecoration(prefixText: '₱ ', hintText: '5746.99'),
+                decoration: InputDecoration(
+                  prefixText: '₱ ',
+                  hintText: '0.00',
+                  helperText: _amount > selectedLand.remainingAmount
+                      ? 'Only ${formatPeso(selectedLand.remainingAmount)} will be applied.'
+                      : null,
+                  helperMaxLines: 2,
+                ),
               ),
               const SizedBox(height: 10),
               Wrap(
@@ -590,10 +597,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 spacing: 8,
                 runSpacing: 4,
                 children: [
-                  Text(
-                    isDesktop ? '3. Method & Receipt Proof' : '3. Method & receipt',
-                    style: tt.titleLarge,
-                  ),
+                  Text(isDesktop ? '3. Method & Receipt Proof' : '3. Method & receipt', style: tt.titleLarge),
                   Text('Optional proof', style: tt.bodySmall),
                 ],
               ),
@@ -615,9 +619,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
               const SizedBox(height: 6),
               TextField(
                 controller: _noteController,
-                decoration: const InputDecoration(
-                  hintText: 'e.g. ShopeePay / GCash Ref #904821',
-                ),
+                decoration: const InputDecoration(hintText: 'e.g. ShopeePay / GCash Ref #904821'),
               ),
               const SizedBox(height: 8),
               Text(
@@ -628,70 +630,6 @@ class _LogPaymentViewState extends State<LogPaymentView> {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _LogPaymentHeader extends StatelessWidget {
-  const _LogPaymentHeader({required this.isDesktop, required this.projectedXp});
-
-  final bool isDesktop;
-  final int projectedXp;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: cs.surface,
-        border: Border(bottom: BorderSide(color: cs.outlineVariant)),
-      ),
-      child: Row(
-        children: [
-          if (!isDesktop) ...[
-            IconButton(
-              onPressed: () => context.go('/'),
-              icon: const Icon(Icons.arrow_back),
-            ),
-            const SizedBox(width: 4),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Log Payment', style: isDesktop ? tt.headlineLarge : tt.headlineSmall),
-                Text(
-                  isDesktop
-                      ? 'Record a payment, credit the owner who paid, and level up your land plot.'
-                      : 'Grow your land & earn XP',
-                  style: tt.bodySmall,
-                ),
-              ],
-            ),
-          ),
-          if (isDesktop)
-            OutlinedButton.icon(
-              onPressed: () => context.go('/'),
-              icon: const Icon(Icons.arrow_back, size: 16),
-              label: const Text('Back to Map'),
-            )
-          else
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: cs.secondaryContainer,
-                borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-              ),
-              child: Text(
-                '+$projectedXp XP',
-                style: LoanOwnerTheme.monoSm(context, color: cs.onSecondaryContainer),
-              ),
-            ),
-        ],
-      ),
     );
   }
 }

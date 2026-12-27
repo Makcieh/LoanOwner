@@ -481,12 +481,13 @@ class LoanOwnerController extends ChangeNotifier {
     return created;
   }
 
-  Future<bool> checkVisionScannerAvailable() async {
+  Future<bool?> checkVisionScannerAvailable() async {
     if (!_usingLiveApi) return false;
     try {
-      return await _api.fetchScannerVisionConfigured();
+      return await _api.fetchScannerVisionConfigured().timeout(const Duration(seconds: 5));
     } catch (_) {
-      return false;
+      // A failed status check does not mean that scanning is disabled.
+      return null;
     }
   }
 
@@ -494,6 +495,7 @@ class LoanOwnerController extends ChangeNotifier {
     String providerHint = 'spaylater',
     String? rawText,
     List<({String base64, String mimeType})> images = const [],
+    Future<void>? cancelScan,
   }) async {
     if (images.isNotEmpty) {
       if (!_usingLiveApi) {
@@ -505,6 +507,7 @@ class LoanOwnerController extends ChangeNotifier {
         providerHint: providerHint,
         rawText: rawText,
         images: images,
+        cancelScan: cancelScan,
       );
     }
     final trimmed = (rawText ?? '').trim();
@@ -513,7 +516,7 @@ class LoanOwnerController extends ChangeNotifier {
     }
     if (_usingLiveApi) {
       try {
-        return await _api.parseBillRemote(providerHint: providerHint, rawText: trimmed);
+        return await _api.parseBillRemote(providerHint: providerHint, rawText: trimmed, cancelScan: cancelScan);
       } catch (_) {
         return BillTextParser.parse(trimmed, providerHint: providerHint);
       }

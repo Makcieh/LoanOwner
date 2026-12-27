@@ -238,6 +238,29 @@ void main() {
       expect(ctrl.unreadNotificationsCount, 0);
     });
 
+    testWidgets('Mobile navigation reaches payment, owners, map and sign out', (tester) async {
+      await pumpRoute(tester, route: '/', viewport: const Size(360, 780));
+      await tester.tap(find.text('Pay'));
+      await tester.pumpAndSettle();
+      expect(find.text('No lands planted yet'), findsOneWidget);
+
+      await tester.tap(find.text('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Land Owners'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 Person'), findsOneWidget);
+      expect(find.text('World tools'), findsNothing);
+
+      await tester.tap(find.byTooltip('Back to Map'));
+      await tester.pumpAndSettle();
+      expect(find.text('Your world is ready — claim your first land!'), findsOneWidget);
+      await tester.tap(find.text('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign Out'));
+      await tester.pumpAndSettle();
+      expect(find.text('Welcome back'), findsOneWidget);
+    });
+
     testWidgets('13. Web Android APK QR download card & modal render cleanly', (tester) async {
       ApkDownloadConfig.forceShowForTest = true;
       addTearDown(() => ApkDownloadConfig.forceShowForTest = false);
@@ -398,13 +421,13 @@ void main() {
       await tester.tap(howToBtn);
       await tester.pumpAndSettle();
 
-      expect(find.text('SPayLater & Loan Bill Importer'), findsOneWidget);
-      expect(find.text('1. How to Screenshot'), findsOneWidget);
-      expect(find.text('2. Upload Screenshot'), findsOneWidget);
-      expect(find.text('3. Paste Bill Text'), findsOneWidget);
+      expect(find.text('Import from'), findsOneWidget);
+      expect(find.text('Guide'), findsOneWidget);
+      expect(find.text('Upload'), findsOneWidget);
+      expect(find.text('Paste text'), findsOneWidget);
 
       // Switch to Paste Bill Text, parse real SPayLater bill text, review, and import
-      await tester.tap(find.text('3. Paste Bill Text'));
+      await tester.tap(find.text('Paste text'));
       await tester.pumpAndSettle();
 
       const pastedBill = '''
@@ -423,15 +446,15 @@ Dec Unpaid Due Date 15 Jan 2027 ₱5,746.99
       await tester.enterText(find.byType(TextField).last, pastedBill);
       await tester.pumpAndSettle();
 
-      final parseBtn = find.text('Parse Bill Text');
+      final parseBtn = find.text('Review text');
       await tester.ensureVisible(parseBtn);
       await tester.tap(parseBtn);
       await tester.pumpAndSettle();
 
-      expect(find.text('Review Scanned Bill'), findsOneWidget);
-      expect(find.text('Import 3 Items & 2 Bills'), findsOneWidget);
+      expect(find.text('Review bill'), findsOneWidget);
+      expect(find.text('Import 3 items & 2 bills'), findsOneWidget);
 
-      final importBtn = find.text('Import 3 Items & 2 Bills');
+      final importBtn = find.text('Import 3 items & 2 bills');
       await tester.ensureVisible(importBtn);
       await tester.tap(importBtn);
       await tester.pumpAndSettle();
@@ -478,17 +501,21 @@ Dec Unpaid Due Date 15 Jan 2027 ₱5,746.99
       expect(find.text('Outstanding Loans List'), findsOneWidget);
 
       // Switch to GCash GLoan mockup
-      await tester.tap(find.text('GCash GLoan'));
+      await tester.tap(find.byTooltip('Change provider'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'GCash GLoan'));
       await tester.pumpAndSettle();
       expect(find.text('GLoan Account (Breakdown Expanded)'), findsOneWidget);
 
       // Switch to Shopee SPayLater mockup
-      await tester.tap(find.text('Shopee SPayLater'));
+      await tester.tap(find.byTooltip('Change provider'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'Shopee SPayLater'));
       await tester.pumpAndSettle();
       expect(find.text('Bill Details (Scroll Capture)'), findsOneWidget);
 
       // Now switch to Paste Bill Text, paste GLoan account text & import to GLoan Planet
-      await tester.tap(find.text('3. Paste Bill Text'));
+      await tester.tap(find.text('Paste text'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byType(TextField).last,
@@ -506,13 +533,13 @@ Payment Schedule 0 of 9 paid
 ''',
       );
       await tester.pumpAndSettle();
-      final parseBtn = find.text('Parse Bill Text');
+      final parseBtn = find.text('Review text');
       await tester.ensureVisible(parseBtn);
       await tester.tap(parseBtn);
       await tester.pumpAndSettle();
 
-      expect(find.text('Planting onto GLoan Planet'), findsOneWidget);
-      final importLoanBtn = find.text('Import 1 Loan to GLoan Planet');
+      expect(find.text('Destination · GLoan Planet'), findsOneWidget);
+      final importLoanBtn = find.text('Import 1 loan');
       await tester.ensureVisible(importLoanBtn);
       await tester.tap(importLoanBtn);
       await tester.pumpAndSettle();

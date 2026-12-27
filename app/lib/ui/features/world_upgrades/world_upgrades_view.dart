@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import '../../../data/repositories/loanowner_controller.dart';
 import '../../../domain/models/models.dart';
 import '../../core/theme/loanowner_theme.dart';
@@ -26,7 +25,12 @@ class WorldUpgradesView extends StatelessWidget {
 
         return Column(
           children: [
-            _UpgradesHeader(isDesktop: isDesktop, availableXp: user.xp),
+            OrchardPageHeader(
+              title: 'World Upgrades', icon: Icons.auto_awesome_outlined,
+              backRoute: '/quests', backLabel: 'Back to quests',
+              subtitle: 'Unlock caretakers and landmarks',
+              trailingText: '${formatNumber(user.xp)} XP',
+            ),
             Expanded(
               child: SingleChildScrollView(
                 padding: EdgeInsets.symmetric(
@@ -88,63 +92,6 @@ class WorldUpgradesView extends StatelessWidget {
   }
 }
 
-class _UpgradesHeader extends StatelessWidget {
-  const _UpgradesHeader({required this.isDesktop, required this.availableXp});
-
-  final bool isDesktop;
-  final int availableXp;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: cs.surface,
-        border: Border(bottom: BorderSide(color: cs.outlineVariant)),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            onPressed: () => context.go('/quests'),
-            icon: const Icon(Icons.arrow_back),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('World Upgrades', style: isDesktop ? tt.headlineLarge : tt.headlineSmall),
-                Text(
-                  isDesktop
-                      ? 'Spend earned payoff XP to unlock new caretakers and island landmarks.'
-                      : 'Unlock caretakers & props',
-                  style: tt.bodySmall,
-                ),
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-              border: Border.all(color: cs.outlineVariant),
-            ),
-            child: Text(
-              isDesktop
-                  ? '${formatNumber(availableXp)} XP Available'
-                  : '${formatNumber(availableXp)} XP',
-              style: LoanOwnerTheme.monoSm(context, color: cs.primary),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
 
 class _CaretakerUpgradeCard extends StatelessWidget {
   const _CaretakerUpgradeCard({required this.item, required this.availableXp});

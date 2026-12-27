@@ -108,7 +108,11 @@ class _LandOwnersViewState extends State<LandOwnersView> {
         final useTwoColumn = constraints.maxWidth >= 700;
         return Column(
           children: [
-            _OwnersHeader(isDesktop: isDesktop),
+            OrchardPageHeader(
+              title: 'Land Owners', icon: Icons.group_outlined,
+              subtitle: isDesktop ? 'See who shares each land and how much each owner has paid.' : 'Caretakers and contributions',
+              action: IconButton.filledTonal(tooltip: 'Claim New Land', onPressed: () => context.go('/create'), icon: const Icon(Icons.add_home_work_outlined)),
+            ),
             Expanded(
               child: SingleChildScrollView(
                 padding: EdgeInsets.symmetric(
@@ -126,6 +130,7 @@ class _LandOwnersViewState extends State<LandOwnersView> {
                             children: [
                               Expanded(
                                 child: MetricSummaryCard(
+                                  icon: Icons.group_outlined,
                                   label: 'Active Caretakers',
                                   value:
                                       '${summary.activeCaretakers} ${summary.activeCaretakers == 1 ? 'Person' : 'People'}',
@@ -136,6 +141,7 @@ class _LandOwnersViewState extends State<LandOwnersView> {
                               const SizedBox(width: 16),
                               Expanded(
                                 child: MetricSummaryCard(
+                                  icon: Icons.person_outlined,
                                   label: 'Your Share Paid',
                                   value: formatPeso(summary.yourSharePaid),
                                   valueColor: Theme.of(context).colorScheme.primary,
@@ -145,6 +151,7 @@ class _LandOwnersViewState extends State<LandOwnersView> {
                               const SizedBox(width: 16),
                               Expanded(
                                 child: MetricSummaryCard(
+                                  icon: Icons.groups_outlined,
                                   label: 'Co-Owners Paid',
                                   value: formatPeso(summary.coOwnersPaid),
                                   valueColor: Theme.of(context).colorScheme.secondary,
@@ -292,60 +299,6 @@ class _LandOwnersViewState extends State<LandOwnersView> {
   }
 }
 
-class _OwnersHeader extends StatelessWidget {
-  const _OwnersHeader({required this.isDesktop});
-
-  final bool isDesktop;
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = LoanOwnerScope.of(context);
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: cs.surface,
-        border: Border(bottom: BorderSide(color: cs.outlineVariant)),
-      ),
-      child: Row(
-        children: [
-          if (!isDesktop) ...[
-            const LoanOwnerLogo(size: 36, borderRadius: 10),
-            const SizedBox(width: 10),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isDesktop ? 'Land Owners' : 'LoanOwner',
-                  style: isDesktop ? tt.headlineLarge : tt.titleMedium,
-                ),
-                Text(
-                  isDesktop
-                      ? 'Track shared responsibilities, caretaker roles, and individual payoff progress.'
-                      : '${controller.lands.length} Lands · Level ${controller.user.worldLevel}',
-                  style: tt.bodySmall,
-                ),
-              ],
-            ),
-          ),
-          FilledButton.icon(
-            onPressed: () => context.go('/create'),
-            style: FilledButton.styleFrom(
-              padding: EdgeInsets.symmetric(horizontal: isDesktop ? 16 : 10, vertical: 10),
-            ),
-            icon: const Icon(Icons.add_location_alt, size: 16),
-            label: Text(isDesktop ? 'Claim New Land' : 'Claim'),
-          ),
-          if (!isDesktop) const MobileAccountMenuButton(),
-        ],
-      ),
-    );
-  }
-}
 
 class _MobileOwnersSummary extends StatelessWidget {
   const _MobileOwnersSummary({required this.summary});

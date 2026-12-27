@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../domain/models/models.dart';
@@ -243,24 +244,53 @@ class CloudflareApiClient {
     String providerHint = 'spaylater',
     String? rawText,
     List<({String base64, String mimeType})> images = const [],
+    Future<void>? cancelScan,
   }) async {
-    final res = await _client.post(
+    final abort = Completer<void>();
+    void stopRequest() {
+      if (!abort.isCompleted) abort.complete();
+    }
+    cancelScan?.then((_) => stopRequest());
+    final request = http.AbortableRequest(
+      'POST',
       _uri('/api/scanner/parse-bill'),
-      headers: _headers(withJson: true),
-      body: jsonEncode({
+      abortTrigger: abort.future,
+    )
+      ..headers.addAll(_headers(withJson: true))
+      ..body = jsonEncode({
         'providerHint': providerHint,
         if (rawText != null && rawText.trim().isNotEmpty) 'rawText': rawText,
         if (images.isNotEmpty)
           'images': images
               .map((img) => {'base64': img.base64, 'mimeType': img.mimeType})
               .toList(),
-      }),
+      });
+    // Include upload and response streaming. Pasted text can fall back to the
+    // on-device parser immediately if the server is slow.
+    final timeout = images.isEmpty
+        ? const Duration(seconds: 5)
+        : Duration(seconds: providerHint == 'gloan' ? 35 : 65);
+    final res = await _client.send(request).then(http.Response.fromStream).timeout(
+      timeout,
+      onTimeout: () {
+        stopRequest();
+        throw const ApiException(
+          'Scanning timed out. Retry with one cropped screenshot or use Paste Bill Text.',
+          statusCode: 504,
+        );
+      },
     );
     final data = _decodeResponse(res);
-    return ScannedBillResult.fromJson(
+    final result = ScannedBillResult.fromJson(
       data['result'] as Map<String, dynamic>,
       source: data['source'] as String? ?? 'gemini-vision',
     );
+    if (images.isNotEmpty && providerHint == 'gloan' && result.loans.isEmpty) {
+      throw const ApiException(
+        'No GLoan account found. Include the due date, Total Amount Due, Amount Paid and Payment Schedule.',
+      );
+    }
+    return result;
   }
 
   Future<LandPlot> updateLand(

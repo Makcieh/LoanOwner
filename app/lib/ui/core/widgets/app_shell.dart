@@ -9,11 +9,9 @@ const double kDesktopBreakpoint = 900.0;
 
 /// Returns true when the app window is wide enough to render the persistent
 /// desktop navigation rail shell (avoiding duplicate mobile brand bars).
-bool isDesktopShell(BuildContext context) =>
-    MediaQuery.sizeOf(context).width >= kDesktopBreakpoint;
+bool isDesktopShell(BuildContext context) => MediaQuery.sizeOf(context).width >= kDesktopBreakpoint;
 
-/// Compact mobile overflow menu exposing Light/Dark theme switching and Sign Out
-/// (which otherwise only live inside the desktop navigation rail).
+/// Account and theme shortcuts on the mobile map.
 class MobileAccountMenuButton extends StatelessWidget {
   const MobileAccountMenuButton({super.key});
 
@@ -37,10 +35,7 @@ class MobileAccountMenuButton extends StatelessWidget {
           value: 'theme',
           child: Row(
             children: [
-              Icon(
-                isLight ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
-                size: 18,
-              ),
+              Icon(isLight ? Icons.dark_mode_outlined : Icons.light_mode_outlined, size: 18),
               const SizedBox(width: 10),
               Text(isLight ? 'Dark Orchard' : 'Light Orchard'),
             ],
@@ -53,10 +48,7 @@ class MobileAccountMenuButton extends StatelessWidget {
             children: [
               Icon(Icons.logout, size: 18, color: Theme.of(context).colorScheme.error),
               const SizedBox(width: 10),
-              Text(
-                'Sign Out',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+              Text('Sign Out', style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ],
           ),
         ),
@@ -65,116 +57,290 @@ class MobileAccountMenuButton extends StatelessWidget {
   }
 }
 
+const _destinations = [
+  (path: '/', label: 'Land Map', icon: Icons.map_outlined, active: Icons.map_rounded),
+  (path: '/create', label: 'Create Land', icon: Icons.add_home_work_outlined, active: Icons.add_home_work),
+  (path: '/pay', label: 'Log Payment', icon: Icons.payments_outlined, active: Icons.payments_rounded),
+  (path: '/quests', label: 'Payoff Quests', icon: Icons.emoji_events_outlined, active: Icons.emoji_events),
+  (
+    path: '/calendar',
+    label: 'Payoff Calendar',
+    icon: Icons.calendar_month_outlined,
+    active: Icons.calendar_month,
+  ),
+  (path: '/owners', label: 'Land Owners', icon: Icons.group_outlined, active: Icons.group),
+  (path: '/insights', label: 'Monthly Insights', icon: Icons.insights_outlined, active: Icons.insights),
+  (path: '/upgrades', label: 'World Upgrades', icon: Icons.auto_awesome_outlined, active: Icons.auto_awesome),
+  (
+    path: '/notifications',
+    label: 'Notifications',
+    icon: Icons.notifications_outlined,
+    active: Icons.notifications,
+  ),
+];
+
 class AppShell extends StatelessWidget {
-  const AppShell({
-    super.key,
-    required this.location,
-    required this.child,
-  });
+  const AppShell({super.key, required this.location, required this.child});
 
   final String location;
   final Widget child;
 
-  int _selectedMainTab() {
-    if (location.startsWith('/create')) return 1;
-    if (location.startsWith('/owners')) return 2;
-    if (location.startsWith('/quests') ||
-        location.startsWith('/upgrades') ||
-        location.startsWith('/insights')) {
-      return 3;
-    }
-    return 0;
+  String get _section => location.startsWith('/lands/') || location.startsWith('/planets/') ? '/' : location;
+
+  Widget _link(BuildContext context, int index, {bool inSheet = false}) {
+    final destination = _destinations[index];
+    return _RailLink(
+      icon: destination.icon,
+      activeIcon: destination.active,
+      label: destination.label,
+      selected: destination.path == _section,
+      badgeCount: destination.path == '/notifications'
+          ? LoanOwnerScope.of(context).unreadNotificationsCount
+          : 0,
+      onTap: () {
+        if (inSheet) Navigator.pop(context);
+        if (location != destination.path) context.go(destination.path);
+      },
+    );
   }
 
-  void _onSelectMainTab(BuildContext context, int index) {
-    switch (index) {
-      case 0:
-        context.go('/');
-      case 1:
-        context.go('/create');
-      case 2:
-        context.go('/owners');
-      case 3:
-        context.go('/quests');
-    }
+  void _more(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
+      builder: (sheet) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const SizedBox(width: 12),
+                  Expanded(child: Text('World tools', style: Theme.of(sheet).textTheme.headlineSmall)),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.pop(sheet),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              for (var i = 4; i < _destinations.length; i++) _link(context, i, inSheet: true),
+              if (ApkDownloadConfig.shouldShowWebQr)
+                _RailLink(
+                  icon: Icons.qr_code_2,
+                  activeIcon: Icons.qr_code_2,
+                  label: 'Get Android APK',
+                  selected: false,
+                  onTap: () {
+                    Navigator.pop(sheet);
+                    showApkDownloadDialog(context);
+                  },
+                ),
+              const Divider(),
+              const _AccountActions(inSheet: true),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final isDesktop = constraints.maxWidth >= kDesktopBreakpoint;
-        if (isDesktop) {
-          return Scaffold(
-            body: Row(
-              children: [
-                _WebNavigationRail(location: location),
-                Expanded(child: child),
-              ],
-            ),
-          );
-        }
-
-        final cs = Theme.of(context).colorScheme;
-        final selectedIndex = _selectedMainTab();
-
-        return Scaffold(
-          body: SafeArea(child: child),
-          bottomNavigationBar: Container(
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerLowest,
-              border: Border(top: BorderSide(color: cs.outlineVariant)),
-            ),
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final controller = LoanOwnerScope.of(context);
+    final user = controller.user;
+    if (isDesktopShell(context)) {
+      final short = MediaQuery.sizeOf(context).height < 720;
+      return Scaffold(
+        body: Row(
+          children: [
+            Container(
+              width: 244,
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerLow,
+                border: Border(right: BorderSide(color: cs.outlineVariant)),
+              ),
+              child: SafeArea(
+                child: Column(
                   children: [
-                    _MobileNavItem(
-                      icon: Icons.map_outlined,
-                      activeIcon: Icons.map,
-                      label: 'Map',
-                      selected: selectedIndex == 0,
-                      onTap: () => _onSelectMainTab(context, 0),
-                    ),
-                    _MobileNavItem(
-                      icon: Icons.add_home_work_outlined,
-                      activeIcon: Icons.add_home_work,
-                      label: 'Build',
-                      selected: selectedIndex == 1,
-                      onTap: () => _onSelectMainTab(context, 1),
-                    ),
-                    _MobileNavItem(
-                      icon: Icons.group_outlined,
-                      activeIcon: Icons.group,
-                      label: 'Owners',
-                      selected: selectedIndex == 2,
-                      onTap: () => _onSelectMainTab(context, 2),
-                    ),
-                    _MobileNavItem(
-                      icon: Icons.emoji_events_outlined,
-                      activeIcon: Icons.emoji_events,
-                      label: 'Quests',
-                      selected: selectedIndex == 3,
-                      onTap: () => _onSelectMainTab(context, 3),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        primary: false,
+                        padding: const EdgeInsets.fromLTRB(14, 20, 14, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            ListTile(
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                              leading: const LoanOwnerLogo(size: 44, borderRadius: 12),
+                              title: Text('LoanOwner', style: tt.headlineSmall),
+                              subtitle: Text('World Level ${user.worldLevel}', style: tt.bodySmall),
+                              onTap: () => context.go('/'),
+                            ),
+                            const SizedBox(height: 14),
+                            FilledButton.icon(
+                              onPressed: () => context.go('/pay'),
+                              icon: const Icon(Icons.add_rounded, size: 20),
+                              label: const Text('Log Payment'),
+                            ),
+                            const SizedBox(height: 18),
+                            for (final i in [0, 1, 4, 5]) _link(context, i),
+                            const Divider(height: 26, indent: 12, endIndent: 12),
+                            for (final i in [3, 7, 6, 8]) _link(context, i),
+                          ],
+                        ),
+                      ),
                     ),
                     if (ApkDownloadConfig.shouldShowWebQr)
-                      _MobileNavItem(
-                        icon: Icons.qr_code_2,
-                        activeIcon: Icons.qr_code_2,
-                        label: 'APK',
-                        selected: false,
-                        onTap: () => showApkDownloadDialog(context),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: () => showApkDownloadDialog(context),
+                            icon: const Icon(Icons.qr_code_2, size: 18),
+                            label: const Text('Get Android APK'),
+                          ),
+                        ),
                       ),
+                    if (!short)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: OrchardCard(
+                          onTap: () => context.go('/quests'),
+                          padding: const EdgeInsets.all(14),
+                          borderRadius: LoanOwnerRadius.lg,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  OwnerAvatarBubble(initials: user.initials, tone: 'primary', size: 34),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          user.fullName,
+                                          style: tt.titleSmall,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        Text('${user.xp} XP available', style: tt.bodySmall),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              OrchardProgressBar(
+                                value: user.levelProgressFraction,
+                                height: 6,
+                                color: cs.secondary,
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                '${user.xpToNextLevel} XP to level ${user.worldLevel + 1}',
+                                style: tt.labelSmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      child: _AccountActions(),
+                    ),
                   ],
                 ),
               ),
             ),
-          ),
-        );
-      },
+            Expanded(child: child),
+          ],
+        ),
+      );
+    }
+
+    final showBar = MediaQuery.viewInsetsOf(context).bottom == 0;
+    final moreSelected = _destinations.skip(4).any((d) => d.path == _section);
+    final unread = controller.unreadNotificationsCount;
+    return Scaffold(
+      body: SafeArea(bottom: !showBar, child: child),
+      bottomNavigationBar: !showBar
+          ? null
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerLowest,
+                border: Border(top: BorderSide(color: cs.outlineVariant)),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < 4; i++)
+                        _MobileNavItem(
+                          icon: _destinations[i].icon,
+                          activeIcon: _destinations[i].active,
+                          label: const ['Map', 'Build', 'Pay', 'Quests'][i],
+                          selected: _section == _destinations[i].path,
+                          prominent: i == 2,
+                          onTap: () {
+                            if (_destinations[i].path != location) context.go(_destinations[i].path);
+                          },
+                        ),
+                      _MobileNavItem(
+                        icon: Icons.grid_view_outlined,
+                        activeIcon: Icons.grid_view_rounded,
+                        label: 'More',
+                        selected: moreSelected,
+                        badge: unread > 0,
+                        onTap: () => _more(context),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+class _AccountActions extends StatelessWidget {
+  const _AccountActions({this.inSheet = false});
+  final bool inSheet;
+  @override
+  Widget build(BuildContext context) {
+    final controller = LoanOwnerScope.of(context);
+    final light = controller.themeMode == ThemeMode.light;
+    return Row(
+      children: [
+        IconButton(
+          tooltip: light ? 'Switch to Dark Orchard' : 'Switch to Light Orchard',
+          onPressed: controller.toggleThemeMode,
+          icon: Icon(light ? Icons.dark_mode_outlined : Icons.light_mode_outlined, size: 21),
+        ),
+        const Spacer(),
+        TextButton.icon(
+          onPressed: () {
+            if (inSheet) Navigator.pop(context);
+            controller.signOut();
+            context.go('/sign-in');
+          },
+          icon: const Icon(Icons.logout, size: 17),
+          label: const Text('Sign Out'),
+        ),
+      ],
     );
   }
 }
@@ -186,275 +352,188 @@ class _MobileNavItem extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.prominent = false,
+    this.badge = false,
   });
 
   final IconData icon;
   final IconData activeIcon;
   final String label;
   final bool selected;
+  final bool prominent;
+  final bool badge;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? cs.surfaceContainerLow : Colors.transparent,
-          borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              selected ? activeIcon : icon,
-              size: 22,
-              color: selected ? cs.primary : cs.onSurfaceVariant,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: selected ? cs.primary : cs.onSurfaceVariant,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+    final color = selected || prominent ? cs.primary : cs.onSurfaceVariant;
+    return Expanded(
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: prominent
+                        ? cs.primary
+                        : selected
+                        ? cs.surfaceContainerHigh
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
                   ),
+                  child: Badge(
+                    isLabelVisible: badge,
+                    child: Icon(
+                      selected ? activeIcon : icon,
+                      size: 21,
+                      color: prominent ? cs.onPrimary : color,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: color,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _WebNavigationRail extends StatelessWidget {
-  const _WebNavigationRail({required this.location});
+/// Shared page heading aligned to the same content width as the main views.
+class OrchardPageHeader extends StatelessWidget {
+  const OrchardPageHeader({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    this.action,
+    this.backRoute = '/',
+    this.backLabel = 'Back to Map',
+    this.trailingText,
+    this.positive = false,
+  });
 
-  final String location;
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final Widget? action;
+  final String backRoute;
+  final String backLabel;
+  final String? trailingText;
+  final bool positive;
 
   @override
   Widget build(BuildContext context) {
-    final controller = LoanOwnerScope.of(context);
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final unread = controller.unreadNotificationsCount;
-
+    final desktop = isDesktopShell(context);
+    final narrow = MediaQuery.sizeOf(context).width < 410;
+    final inline = narrow && trailingText != null;
+    final compact = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom < 460;
     return Container(
-      width: 260,
       decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        border: Border(right: BorderSide(color: cs.outlineVariant)),
+        color: cs.surfaceContainerLowest,
+        border: Border(bottom: BorderSide(color: cs.outlineVariant)),
       ),
-      child: Column(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              primary: false,
-              padding: const EdgeInsets.all(20),
+      padding: EdgeInsets.symmetric(
+        horizontal: desktop ? 28 : 10,
+        vertical: compact
+            ? 4
+            : desktop
+            ? 18
+            : 10,
+      ),
+      alignment: Alignment.center,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1200),
+        child: Row(
+          children: [
+            if (desktop && backRoute == '/')
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
+                ),
+                child: Icon(icon, color: cs.primary, size: 25),
+              )
+            else
+              IconButton(
+                tooltip: backLabel,
+                onPressed: () => context.go(backRoute),
+                icon: const Icon(Icons.arrow_back_rounded),
+              ),
+            SizedBox(width: desktop ? 14 : 5),
+            Expanded(
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Brand Mark (Official Stitch Sign-In pixel-art logo)
-                  InkWell(
-                    onTap: () => context.go('/'),
-                    borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-                    child: Row(
-                      children: [
-                        const LoanOwnerLogo(size: 42, borderRadius: 11),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('LoanOwner', style: tt.headlineSmall),
-                              Text(
-                                'World Level ${controller.user.worldLevel}',
-                                style: tt.bodySmall,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-
-                  // Primary Navigation (exact Stitch 4 links)
-                  _RailLink(
-                    icon: Icons.map_outlined,
-                    activeIcon: Icons.map,
-                    label: 'Land Map',
-                    selected: location == '/' || location.startsWith('/lands/'),
-                    onTap: () => context.go('/'),
-                  ),
-                  const SizedBox(height: 4),
-                  _RailLink(
-                    icon: Icons.add_home_work_outlined,
-                    activeIcon: Icons.add_home_work,
-                    label: 'Create Land',
-                    selected: location == '/create',
-                    onTap: () => context.go('/create'),
-                  ),
-                  const SizedBox(height: 4),
-                  _RailLink(
-                    icon: Icons.group_outlined,
-                    activeIcon: Icons.group,
-                    label: 'Land Owners',
-                    selected: location == '/owners',
-                    onTap: () => context.go('/owners'),
-                  ),
-                  const SizedBox(height: 4),
-                  _RailLink(
-                    icon: Icons.emoji_events_outlined,
-                    activeIcon: Icons.emoji_events,
-                    label: 'Payoff Quests',
-                    selected: location == '/quests',
-                    onTap: () => context.go('/quests'),
-                  ),
-
-                  const SizedBox(height: 20),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  Semantics(
+                    header: true,
                     child: Text(
-                      'WORLD TOOLS',
-                      style: tt.labelSmall?.copyWith(
-                        letterSpacing: 0.9,
-                        color: cs.outline,
-                      ),
+                      title,
+                      style: desktop ? tt.headlineLarge?.copyWith(fontSize: 28) : tt.headlineSmall,
+                      maxLines: compact ? 1 : 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  _RailLink(
-                    icon: Icons.payments_outlined,
-                    activeIcon: Icons.payments,
-                    label: 'Log Payment',
-                    selected: location.startsWith('/pay'),
-                    onTap: () => context.go('/pay'),
-                  ),
-                  const SizedBox(height: 4),
-                  _RailLink(
-                    icon: Icons.calendar_month_outlined,
-                    activeIcon: Icons.calendar_month,
-                    label: 'Payoff Calendar',
-                    selected: location == '/calendar',
-                    onTap: () => context.go('/calendar'),
-                  ),
-                  const SizedBox(height: 4),
-                  _RailLink(
-                    icon: Icons.auto_awesome_outlined,
-                    activeIcon: Icons.auto_awesome,
-                    label: 'World Upgrades',
-                    selected: location == '/upgrades',
-                    onTap: () => context.go('/upgrades'),
-                  ),
-                  const SizedBox(height: 4),
-                  _RailLink(
-                    icon: Icons.insights_outlined,
-                    activeIcon: Icons.insights,
-                    label: 'Monthly Insights',
-                    selected: location == '/insights',
-                    onTap: () => context.go('/insights'),
-                  ),
-                  const SizedBox(height: 4),
-                  _RailLink(
-                    icon: Icons.notifications_outlined,
-                    activeIcon: Icons.notifications,
-                    label: 'Notifications',
-                    selected: location == '/notifications',
-                    badgeCount: unread,
-                    onTap: () => context.go('/notifications'),
-                  ),
+                  if (!compact && subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      inline ? '$subtitle · $trailingText' : subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: (desktop ? tt.bodyMedium : tt.bodySmall)?.copyWith(color: cs.onSurfaceVariant),
+                    ),
+                  ],
                 ],
               ),
             ),
-          ),
-
-          // Active Owners Quick Card + Theme/Account Footer
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: Column(
-              children: [
-                OrchardCard(
-                  onTap: () => context.go('/owners'),
-                  padding: const EdgeInsets.all(14),
-                  borderRadius: LoanOwnerRadius.lg,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('Active Owners', style: tt.titleSmall),
-                          Text(
-                            '${controller.caretakers.length}',
-                            style: LoanOwnerTheme.monoSm(context, color: cs.onSurfaceVariant),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          for (final ct in controller.caretakers.take(4))
-                            OwnerAvatarBubble(
-                              initials: ct.initials,
-                              tone: ct.colorTone,
-                              size: 30,
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Co-borrowers, borrowers & linked lenders',
-                        style: tt.bodySmall,
-                      ),
-                    ],
+            if (!inline && trailingText != null) ...[
+              const SizedBox(width: 8),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: desktop ? 220 : 135),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: positive ? cs.secondaryContainer : cs.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
+                  ),
+                  child: Text(
+                    trailingText!,
+                    style: LoanOwnerTheme.monoSm(
+                      context,
+                      color: positive ? cs.onSecondaryContainer : cs.primary,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 10),
-                if (ApkDownloadConfig.shouldShowWebQr) ...[
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: () => showApkDownloadDialog(context),
-                      icon: const Icon(Icons.qr_code_2, size: 18),
-                      label: const Text('Get Android APK'),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                Row(
-                  children: [
-                    IconButton(
-                      tooltip: controller.themeMode == ThemeMode.light
-                          ? 'Switch to Dark Orchard'
-                          : 'Switch to Light Orchard',
-                      onPressed: controller.toggleThemeMode,
-                      icon: Icon(
-                        controller.themeMode == ThemeMode.light
-                            ? Icons.dark_mode_outlined
-                            : Icons.light_mode_outlined,
-                        size: 20,
-                      ),
-                    ),
-                    const Spacer(),
-                    TextButton.icon(
-                      onPressed: () {
-                        controller.signOut();
-                        context.go('/sign-in');
-                      },
-                      icon: const Icon(Icons.logout, size: 16),
-                      label: const Text('Sign Out'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
+              ),
+            ],
+            if (action != null) ...[const SizedBox(width: 6), action!],
+          ],
+        ),
       ),
     );
   }
@@ -503,9 +582,9 @@ class _RailLink extends StatelessWidget {
               Expanded(
                 child: Text(
                   label,
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: selected ? cs.primary : cs.onSurfaceVariant,
-                      ),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelLarge?.copyWith(color: selected ? cs.primary : cs.onSurfaceVariant),
                 ),
               ),
               if (badgeCount > 0)
@@ -517,9 +596,7 @@ class _RailLink extends StatelessWidget {
                   ),
                   child: Text(
                     '$badgeCount',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: cs.onPrimary,
-                        ),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.onPrimary),
                   ),
                 ),
             ],

@@ -698,7 +698,10 @@ class _CreateLandViewState extends State<CreateLandView> {
         final useSidePreview = constraints.maxWidth >= 780;
         return Column(
           children: [
-            _CreateLandHeader(isDesktop: isDesktop),
+            OrchardPageHeader(
+              title: 'Claim New Land', icon: Icons.add_home_work_outlined,
+              subtitle: isDesktop ? 'Set up a loan, installment plan or savings goal.' : 'Set up your plot in 3 steps',
+            ),
             Expanded(
               child: SingleChildScrollView(
                 padding: EdgeInsets.symmetric(
@@ -726,9 +729,9 @@ class _CreateLandViewState extends State<CreateLandView> {
                         : Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              _buildLivePreviewCard(context, controller, showCta: false),
-                              const SizedBox(height: 16),
                               _buildStepsColumn(context, controller, isDesktop: false),
+                              const SizedBox(height: 16),
+                              _buildLivePreviewCard(context, controller, showCta: false),
                               const SizedBox(height: 20),
                               _buildSubmitFooter(context, controller),
                               const SizedBox(height: 24),
@@ -989,7 +992,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Auto-input from Shopee / GCash Screenshot',
+                              'Import from Shopee or GCash',
                               style: tt.titleSmall,
                             ),
                           ),
@@ -997,7 +1000,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Upload scrolling screenshots of Bill Details & My Bills (or paste bill text) to auto-fill exact centavos, [k/n] installments, and overdue months.',
+                        'Choose a screenshot or paste your bill text. Review the amounts and due dates before saving.',
                         style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                       ),
                       const SizedBox(height: 10),
@@ -2418,65 +2421,6 @@ class _SummaryRow extends StatelessWidget {
   }
 }
 
-class _CreateLandHeader extends StatelessWidget {
-  const _CreateLandHeader({required this.isDesktop});
-
-  final bool isDesktop;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: cs.surface,
-        border: Border(bottom: BorderSide(color: cs.outlineVariant)),
-      ),
-      child: Row(
-        children: [
-          if (!isDesktop) ...[
-            IconButton(
-              onPressed: () => context.go('/'),
-              icon: const Icon(Icons.arrow_back),
-            ),
-            const SizedBox(width: 4),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Claim New Land', style: isDesktop ? tt.headlineLarge : tt.headlineSmall),
-                Text(
-                  isDesktop
-                      ? 'Set up a loan, SPayLater order, or savings goal with installment terms.'
-                      : 'Starts at Stage 1 · Poor',
-                  style: tt.bodySmall,
-                ),
-              ],
-            ),
-          ),
-          if (isDesktop)
-            OutlinedButton.icon(
-              onPressed: () => context.go('/'),
-              icon: const Icon(Icons.arrow_back, size: 16),
-              label: const Text('Back to Map'),
-            )
-          else
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: cs.surfaceContainer,
-                borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-              ),
-              child: Text('3 Steps', style: tt.labelMedium),
-            ),
-        ],
-      ),
-    );
-  }
-}
 
 class _StepBadgeHeader extends StatelessWidget {
   const _StepBadgeHeader({

@@ -24,10 +24,11 @@ class MonthlyInsightsView extends StatelessWidget {
 
         return Column(
           children: [
-            _InsightsHeader(
-              isDesktop: isDesktop,
-              periodLabel: insights.periodLabel,
-              paceDeltaPercent: insights.paceDeltaPercent,
+            OrchardPageHeader(
+              title: 'Monthly Insights', icon: Icons.insights_outlined,
+              subtitle: insights.periodLabel,
+              trailingText: '${insights.paceDeltaPercent >= 0 ? '+' : ''}${insights.paceDeltaPercent}% vs last month',
+              positive: insights.paceDeltaPercent > 0,
             ),
             Expanded(
               child: SingleChildScrollView(
@@ -46,6 +47,7 @@ class MonthlyInsightsView extends StatelessWidget {
                             children: [
                               Expanded(
                                 child: MetricSummaryCard(
+                                  icon: Icons.payments_outlined,
                                   label: 'Paid in $monthShort',
                                   value: formatPeso(insights.paidInMonth),
                                   valueColor: cs.primary,
@@ -55,6 +57,7 @@ class MonthlyInsightsView extends StatelessWidget {
                               const SizedBox(width: 16),
                               Expanded(
                                 child: MetricSummaryCard(
+                                  icon: Icons.savings_outlined,
                                   label: 'Saved in $monthShort',
                                   value: formatPeso(insights.savedInMonth),
                                   valueColor: cs.secondary,
@@ -66,6 +69,7 @@ class MonthlyInsightsView extends StatelessWidget {
                               const SizedBox(width: 16),
                               Expanded(
                                 child: MetricSummaryCard(
+                                  icon: Icons.flag_outlined,
                                   label: 'Projected Debt-Free',
                                   value: insights.projectedDebtFreeLabel,
                                   valueColor: cs.tertiary,
@@ -81,6 +85,7 @@ class MonthlyInsightsView extends StatelessWidget {
                             children: [
                               Expanded(
                                 child: MetricSummaryCard(
+                                  icon: Icons.payments_outlined,
                                   label: 'Paid This Month',
                                   value: formatPeso(insights.paidInMonth),
                                   valueColor: cs.primary,
@@ -90,6 +95,7 @@ class MonthlyInsightsView extends StatelessWidget {
                               const SizedBox(width: 12),
                               Expanded(
                                 child: MetricSummaryCard(
+                                  icon: Icons.savings_outlined,
                                   label: 'Saved This Month',
                                   value: formatPeso(insights.savedInMonth),
                                   valueColor: cs.secondary,
@@ -102,6 +108,7 @@ class MonthlyInsightsView extends StatelessWidget {
                           ),
                           const SizedBox(height: 12),
                           MetricSummaryCard(
+                            icon: Icons.flag_outlined,
                             label: 'Projected Debt-Free',
                             value: insights.projectedDebtFreeLabel,
                             valueColor: cs.tertiary,
@@ -147,69 +154,6 @@ class MonthlyInsightsView extends StatelessWidget {
   }
 }
 
-class _InsightsHeader extends StatelessWidget {
-  const _InsightsHeader({
-    required this.isDesktop,
-    required this.periodLabel,
-    required this.paceDeltaPercent,
-  });
-
-  final bool isDesktop;
-  final String periodLabel;
-  final int paceDeltaPercent;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-    final sign = paceDeltaPercent >= 0 ? '+' : '';
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: cs.surface,
-        border: Border(bottom: BorderSide(color: cs.outlineVariant)),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            onPressed: () => context.go('/'),
-            icon: const Icon(Icons.arrow_back),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Monthly Insights', style: isDesktop ? tt.headlineLarge : tt.headlineSmall),
-                Text(
-                  isDesktop
-                      ? '$periodLabel payoff velocity, savings growth, and land-by-land contributions.'
-                      : '$periodLabel summary',
-                  style: tt.bodySmall,
-                ),
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: paceDeltaPercent < 0 ? cs.errorContainer : cs.secondaryContainer,
-              borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-            ),
-            child: Text(
-              isDesktop ? '$sign$paceDeltaPercent% vs last month' : '$sign$paceDeltaPercent% pace',
-              style: LoanOwnerTheme.monoSm(
-                context,
-                color: paceDeltaPercent < 0 ? cs.onErrorContainer : cs.onSecondaryContainer,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
 
 class _SixMonthTrendCard extends StatelessWidget {
   const _SixMonthTrendCard({required this.trend, required this.isDesktop});

@@ -33,88 +33,39 @@ class PlanetDetailView extends StatelessWidget {
 
         return Column(
           children: [
-            // Top bar
-            Container(
-              padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 16, vertical: 14),
-              decoration: BoxDecoration(
-                color: cs.surface,
-                border: Border(bottom: BorderSide(color: cs.outlineVariant)),
-              ),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Back to Land Map',
-                    onPressed: () => context.go('/'),
-                    icon: const Icon(Icons.arrow_back),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+            OrchardPageHeader(
+              title: planet.name,
+              icon: Icons.public,
+              subtitle:
+                  '${planet.lands.length} ${planet.lands.length == 1 ? 'loan' : 'loans'} · Stage ${planet.stage} · ${planet.stageLabel}',
+              action: isDesktop
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              planet.name,
-                              style: isDesktop ? tt.headlineLarge : tt.headlineSmall,
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: accent.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-                                border: Border.all(color: accent.withValues(alpha: 0.35)),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.public, size: 13, color: accent),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    'Planet · ${planet.lands.length} ${planet.lands.length == 1 ? 'Loan Land' : 'Loan Lands'}',
-                                    style: tt.labelSmall?.copyWith(
-                                      color: accent,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            StageBadge(stage: planet.stage, label: planet.stageLabel),
-                          ],
+                        OutlinedButton.icon(
+                          onPressed: () => _openScan(context),
+                          icon: const Icon(Icons.document_scanner_outlined, size: 17),
+                          label: Text('Scan ${isGLoan ? 'GLoan' : 'SLoan'}'),
                         ),
-                        const SizedBox(height: 2),
-                        Text(planet.subtitle, style: tt.bodySmall),
+                        const SizedBox(width: 10),
+                        FilledButton.icon(
+                          onPressed: () => context.go('/create?planet=$_cleanType'),
+                          icon: const Icon(Icons.add, size: 17),
+                          label: const Text('Add Loan'),
+                        ),
                       ],
-                    ),
-                  ),
-                  if (isDesktop) ...[
-                    OutlinedButton.icon(
+                    )
+                  : IconButton.filledTonal(
+                      tooltip: 'Scan ${isGLoan ? 'GLoan' : 'SLoan'}',
+                      icon: const Icon(Icons.document_scanner_outlined),
                       onPressed: () => _openScan(context),
-                      icon: const Icon(Icons.document_scanner_outlined, size: 17),
-                      label: Text('Scan ${isGLoan ? 'GLoan' : 'SLoan'}'),
                     ),
-                    const SizedBox(width: 10),
-                    FilledButton.icon(
-                      onPressed: () => context.go('/create?planet=$_cleanType'),
-                      icon: const Icon(Icons.add_location_alt, size: 17),
-                      label: const Text('Add Loan Land'),
-                    ),
-                  ],
-                ],
-              ),
             ),
 
             // Body
             Expanded(
               child: SingleChildScrollView(
-                padding: EdgeInsets.symmetric(
-                  horizontal: isDesktop ? 28 : 16,
-                  vertical: isDesktop ? 24 : 16,
-                ),
+                padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 16, vertical: isDesktop ? 24 : 16),
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1200),
@@ -143,14 +94,11 @@ class PlanetDetailView extends StatelessWidget {
                               Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    'Loan Lands on ${planet.name}',
-                                    style: tt.headlineSmall,
-                                  ),
+                                  Text('Loan Lands on ${planet.name}', style: tt.headlineSmall),
                                   Text(
                                     planet.lands.isEmpty
                                         ? 'Scan a screenshot or add a loan to plant your first land on this planet.'
-                                        : 'Each loan evolves independently (Stages 1–4) and powers up your entire planet.',
+                                        : planet.subtitle,
                                     style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                                   ),
                                 ],
@@ -237,10 +185,8 @@ class PlanetDetailView extends StatelessWidget {
                               crossAxisSpacing: 18,
                               mainAxisExtent: 380,
                             ),
-                            itemBuilder: (context, index) => _PlanetInnerLandCard(
-                              land: planet.lands[index],
-                              accent: accent,
-                            ),
+                            itemBuilder: (context, index) =>
+                                _PlanetInnerLandCard(land: planet.lands[index], accent: accent),
                           )
                         else
                           Column(
@@ -265,11 +211,7 @@ class PlanetDetailView extends StatelessWidget {
   }
 
   Future<void> _openScan(BuildContext context) async {
-    await showBillScreenshotImportDialog(
-      context,
-      initialProvider: _cleanType,
-      initialTab: 0,
-    );
+    await showBillScreenshotImportDialog(context, initialProvider: _cleanType, initialTab: 0);
   }
 }
 
@@ -316,7 +258,8 @@ class _PlanetHeroCard extends StatelessWidget {
             ),
             _PlanetKpiPill(
               label: 'Paid So Far',
-              value: '${formatPeso(planet.paidAmount, alwaysShowCentavos: true)} (${planet.progressPercent}%)',
+              value:
+                  '${formatPeso(planet.paidAmount, alwaysShowCentavos: true)} (${planet.progressPercent}%)',
               valueColor: cs.secondary,
             ),
             _PlanetKpiPill(
@@ -326,10 +269,7 @@ class _PlanetHeroCard extends StatelessWidget {
                   : 'All Paid',
             ),
             if (planet.nextDueDateLabel != null)
-              _PlanetKpiPill(
-                label: 'Next Due',
-                value: planet.nextDueDateLabel!,
-              ),
+              _PlanetKpiPill(label: 'Next Due', value: planet.nextDueDateLabel!),
           ],
         ),
         const SizedBox(height: 14),
@@ -359,9 +299,7 @@ class _PlanetHeroCard extends StatelessWidget {
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
                     decoration: BoxDecoration(
-                      color: planet.stage == s.$1
-                          ? accent.withValues(alpha: 0.12)
-                          : Colors.transparent,
+                      color: planet.stage == s.$1 ? accent.withValues(alpha: 0.12) : Colors.transparent,
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Column(
@@ -407,22 +345,14 @@ class _PlanetHeroCard extends StatelessWidget {
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                spriteWidget,
-                const SizedBox(height: 14),
-                statsPanel,
-              ],
+              children: [spriteWidget, const SizedBox(height: 14), statsPanel],
             ),
     );
   }
 }
 
 class _PlanetKpiPill extends StatelessWidget {
-  const _PlanetKpiPill({
-    required this.label,
-    required this.value,
-    this.valueColor,
-  });
+  const _PlanetKpiPill({required this.label, required this.value, this.valueColor});
 
   final String label;
   final String value;
@@ -452,10 +382,7 @@ class _PlanetKpiPill extends StatelessWidget {
 }
 
 class _PlanetInnerLandCard extends StatelessWidget {
-  const _PlanetInnerLandCard({
-    required this.land,
-    required this.accent,
-  });
+  const _PlanetInnerLandCard({required this.land, required this.accent});
 
   final LandPlot land;
   final Color accent;
@@ -523,11 +450,7 @@ class _PlanetInnerLandCard extends StatelessWidget {
                   fg: cs.onSurfaceVariant,
                 ),
               if (land.overdueBillsCount > 0)
-                _MiniTag(
-                  text: '${land.overdueBillsCount} Overdue',
-                  bg: cs.error,
-                  fg: cs.onError,
-                ),
+                _MiniTag(text: '${land.overdueBillsCount} Overdue', bg: cs.error, fg: cs.onError),
             ],
           ),
           const SizedBox(height: 6),
@@ -552,10 +475,7 @@ class _PlanetInnerLandCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          OrchardProgressBar(
-            value: land.progressPercent / 100,
-            color: land.isDone ? cs.secondary : accent,
-          ),
+          OrchardProgressBar(value: land.progressPercent / 100, color: land.isDone ? cs.secondary : accent),
           const SizedBox(height: 10),
           Row(
             children: [
@@ -610,17 +530,12 @@ class _MiniTag extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-      ),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(LoanOwnerRadius.full)),
       child: Text(
         text,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: fg,
-              fontSize: 10,
-              fontWeight: FontWeight.w600,
-            ),
+        style: Theme.of(
+          context,
+        ).textTheme.labelSmall?.copyWith(color: fg, fontSize: 10, fontWeight: FontWeight.w600),
       ),
     );
   }

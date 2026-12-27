@@ -47,10 +47,12 @@ class _NotificationsViewState extends State<NotificationsView> {
         final useSidePanel = constraints.maxWidth >= 780;
         return Column(
           children: [
-            _NotificationsHeader(
-              isDesktop: isDesktop,
-              unreadCount: unread,
-              onMarkAllRead: controller.markAllNotificationsRead,
+            OrchardPageHeader(
+              title: isDesktop ? 'Notifications & Reminders' : 'Notifications', icon: Icons.notifications_outlined,
+              subtitle: unread == 0 ? 'All caught up' : '$unread unread',
+              action: !isDesktop
+                  ? IconButton(tooltip: 'Mark all read', onPressed: unread > 0 ? controller.markAllNotificationsRead : null, icon: const Icon(Icons.done_all_rounded))
+                  : TextButton.icon(onPressed: unread > 0 ? controller.markAllNotificationsRead : null, icon: const Icon(Icons.done_all_rounded), label: const Text('Mark all read')),
             ),
             Expanded(
               child: SingleChildScrollView(
@@ -165,71 +167,6 @@ class _NotificationsViewState extends State<NotificationsView> {
   }
 }
 
-class _NotificationsHeader extends StatelessWidget {
-  const _NotificationsHeader({
-    required this.isDesktop,
-    required this.unreadCount,
-    required this.onMarkAllRead,
-  });
-
-  final bool isDesktop;
-  final int unreadCount;
-  final VoidCallback onMarkAllRead;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: cs.surface,
-        border: Border(bottom: BorderSide(color: cs.outlineVariant)),
-      ),
-      child: Row(
-        children: [
-          if (!isDesktop) ...[
-            IconButton(
-              onPressed: () => context.go('/'),
-              icon: const Icon(Icons.arrow_back),
-            ),
-            const SizedBox(width: 4),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isDesktop ? 'Notifications & Reminders' : 'Notifications',
-                  style: isDesktop ? tt.headlineLarge : tt.headlineSmall,
-                ),
-                Text(
-                  isDesktop
-                      ? '$unreadCount unread updates across your lands and co-owners.'
-                      : '$unreadCount unread updates',
-                  style: tt.bodySmall,
-                ),
-              ],
-            ),
-          ),
-          TextButton(
-            onPressed: unreadCount > 0 ? onMarkAllRead : null,
-            child: const Text('Mark all read'),
-          ),
-          if (isDesktop) ...[
-            const SizedBox(width: 8),
-            OutlinedButton.icon(
-              onPressed: () => context.go('/'),
-              icon: const Icon(Icons.arrow_back, size: 16),
-              label: const Text('Back to Map'),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
 
 class _NotificationCard extends StatelessWidget {
   const _NotificationCard({

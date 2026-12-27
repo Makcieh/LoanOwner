@@ -25,12 +25,10 @@ class PayoffCalendarView extends StatelessWidget {
         final useSideColumn = constraints.maxWidth >= 780;
         return Column(
           children: [
-            _CalendarHeader(
-              isDesktop: isDesktop,
-              year: year,
-              month: month,
-              dueCount: upcoming.length,
-              dueTotal: controller.dueTotalInMonth,
+            OrchardPageHeader(
+              title: 'Payoff Calendar', icon: Icons.calendar_month_outlined,
+              subtitle: formatMonthYear(year, month),
+              trailingText: '${formatPeso(controller.dueTotalInMonth)} due',
             ),
             Expanded(
               child: SingleChildScrollView(
@@ -95,71 +93,6 @@ class PayoffCalendarView extends StatelessWidget {
   }
 }
 
-class _CalendarHeader extends StatelessWidget {
-  const _CalendarHeader({
-    required this.isDesktop,
-    required this.year,
-    required this.month,
-    required this.dueCount,
-    required this.dueTotal,
-  });
-
-  final bool isDesktop;
-  final int year;
-  final int month;
-  final int dueCount;
-  final double dueTotal;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-    final monthTitle = formatMonthYear(year, month);
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: cs.surface,
-        border: Border(bottom: BorderSide(color: cs.outlineVariant)),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            onPressed: () => context.go('/'),
-            icon: const Icon(Icons.arrow_back),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Payoff Calendar', style: isDesktop ? tt.headlineLarge : tt.headlineSmall),
-                Text(
-                  isDesktop
-                      ? 'Track upcoming loan installments, co-owner reminders, and payoff milestones.'
-                      : '$monthTitle · $dueCount due dates',
-                  style: tt.bodySmall,
-                ),
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(LoanOwnerRadius.full),
-              border: Border.all(color: cs.outlineVariant),
-            ),
-            child: Text(
-              '${formatPeso(dueTotal)} due',
-              style: LoanOwnerTheme.monoSm(context, color: cs.primary),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
 
 class _MonthlyCalendarCard extends StatelessWidget {
   const _MonthlyCalendarCard({

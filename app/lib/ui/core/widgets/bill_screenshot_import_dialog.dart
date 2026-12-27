@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -8,7 +9,6 @@ import '../../../domain/models/models.dart';
 import '../theme/loanowner_theme.dart';
 import '../utils/formatters.dart';
 import 'recommended_screenshot_examples.dart';
-import 'tactile_components.dart';
 
 /// Opens the guided Screenshot & Bill Text Importer for SPayLater, SLoan, and GLoan.
 /// Returns the updated/created [LandPlot] if imported, or `null` if dismissed.
@@ -29,11 +29,7 @@ Future<LandPlot?> showBillScreenshotImportDialog(
 }
 
 class _PickedScreenshot {
-  const _PickedScreenshot({
-    required this.name,
-    required this.bytes,
-    required this.mimeType,
-  });
+  const _PickedScreenshot({required this.name, required this.bytes, required this.mimeType});
 
   final String name;
   final Uint8List bytes;
@@ -57,6 +53,8 @@ class _BillScreenshotImportDialog extends StatefulWidget {
 
 class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog> {
   final _picker = ImagePicker();
+  final _scroll = ScrollController();
+  Completer<void>? _activeScan;
   final _rawTextController = TextEditingController();
   final _landNameController = TextEditingController();
 
@@ -64,7 +62,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
   late String _provider;
   final List<_PickedScreenshot> _screenshots = [];
   bool? _visionAvailable;
-  bool _scanning = false;
+  bool get _scanning => _activeScan != null;
   bool _importing = false;
   bool _replaceExisting = false;
   String? _error;
@@ -78,18 +76,17 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
   void initState() {
     super.initState();
     _tabIndex = widget.initialTab.clamp(0, 2);
-    _provider = widget.targetLand?.isSpayLater == true ? 'spaylater' : widget.initialProvider;
-    _landNameController.text = widget.targetLand?.name ??
-        (_provider == 'spaylater'
-            ? 'SPayLater Hub'
-            : _provider == 'gloan'
-                ? 'GLoan'
-                : 'SLoan');
+    _provider = widget.targetLand?.isSpayLater == true || !_providers.containsKey(widget.initialProvider)
+        ? 'spaylater'
+        : widget.initialProvider;
+    _landNameController.text = widget.targetLand?.name ?? _defaultLandName;
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkVisionStatus());
   }
 
   @override
   void dispose() {
+    _activeScan?.complete();
+    _scroll.dispose();
     _rawTextController.dispose();
     _landNameController.dispose();
     super.dispose();
@@ -106,70 +103,100 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
 
   Future<void> _pickScreenshot() async {
     if (_screenshots.length >= 3) {
-      setState(() => _error = 'You can attach up to 3 screenshots per scan.');
+      _showError('You can attach up to 3 screenshots per scan.');
       return;
     }
     try {
       final file = await _picker.pickImage(
         source: ImageSource.gallery,
         imageQuality: 90,
+        maxWidth: _provider == 'gloan' ? 1440 : null,
       );
       if (file == null) return;
       final bytes = await file.readAsBytes();
-      final lower = file.name.toLowerCase();
-      final mime = lower.endsWith('.png')
-          ? 'image/png'
-          : lower.endsWith('.webp')
-              ? 'image/webp'
-              : 'image/jpeg';
       if (!mounted) return;
+      // The picker can re-encode an image without changing its original name.
+      final mime = switch (bytes) {
+        [0x89, 0x50, 0x4e, 0x47, ...] => 'image/png',
+        [0xff, 0xd8, 0xff, ...] => 'image/jpeg',
+        [82, 73, 70, 70, _, _, _, _, 87, 69, 66, 80, ...] => 'image/webp',
+        _ => null,
+      };
+      if (mime == null) {
+        _showError('Choose a PNG, JPG, or WebP screenshot.');
+        return;
+      }
+      // The Worker accepts up to 12 million base64 characters per image.
+      if (bytes.length > 9000000) {
+        _showError('This screenshot exceeds 9 MB. Crop it or split it into smaller screenshots.');
+        return;
+      }
       setState(() {
         _error = null;
         _screenshots.add(_PickedScreenshot(name: file.name, bytes: bytes, mimeType: mime));
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = 'Could not read the selected image. Please try another screenshot.');
+      _showError('Could not read the selected image. Please try another screenshot.');
     }
   }
 
+  void _showError(String message) {
+    setState(() => _error = message);
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  void _cancelScan() {
+    _activeScan?.complete();
+    setState(() => _activeScan = null);
+  }
+
   Future<void> _runScan(LoanOwnerController controller, {required bool useImages}) async {
+    if (_scanning) return;
+    FocusScope.of(context).unfocus();
+    final scan = Completer<void>();
     setState(() {
-      _scanning = true;
+      _activeScan = scan;
       _error = null;
     });
     try {
       final result = await controller.scanBill(
+        cancelScan: scan.future,
         providerHint: _provider,
         rawText: useImages ? null : _rawTextController.text,
         images: useImages
-            ? _screenshots
-                .map((s) => (base64: base64Encode(s.bytes), mimeType: s.mimeType))
-                .toList()
+            ? _screenshots.map((s) => (base64: base64Encode(s.bytes), mimeType: s.mimeType)).toList()
             : const [],
       );
-      if (!mounted) return;
+      if (!mounted || scan.isCompleted) return;
+      if (result.items.isEmpty && result.bills.isEmpty && result.loans.isEmpty) {
+        _showError('No loan or bill found. Include the due date, amounts and payment schedule.');
+        return;
+      }
+      if (_scroll.hasClients) _scroll.jumpTo(0);
       final selfId = controller.caretakers.where((c) => c.isSelf).firstOrNull?.id;
       setState(() {
+        final useDefaultName =
+            _landNameController.text.trim().isEmpty || _landNameController.text == _defaultLandName;
         _scanned = result;
         _provider = result.provider;
         _reviewItems = result.items.map((i) => i.copyWith(caretakerId: selfId)).toList();
-        _reviewBills = List<ScannedMonthlyBill>.from(result.bills);
+        // Loan schedules travel with the selected loans. Never import hidden
+        // copies as standalone bills when a loan is deselected.
+        _reviewBills = result.loans.isEmpty ? List<ScannedMonthlyBill>.from(result.bills) : [];
         _reviewLoans = List<ScannedLoanSummary>.from(result.loans);
-        if (widget.targetLand == null && _landNameController.text.trim().isEmpty) {
-          _landNameController.text = result.provider == 'spaylater'
-              ? 'SPayLater Hub'
-              : result.provider == 'gloan'
-                  ? 'GLoan'
-                  : 'SLoan';
+        if (widget.targetLand == null && useDefaultName) {
+          _landNameController.text = _defaultLandName;
         }
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || scan.isCompleted) return;
       final msg = e is ApiException ? e.message : 'Unable to scan right now. Try Paste Bill Text.';
-      setState(() => _error = msg);
+      _showError(msg);
     } finally {
-      if (mounted) setState(() => _scanning = false);
+      if (mounted && !scan.isCompleted) {
+        setState(() => _activeScan = null);
+      }
     }
   }
 
@@ -245,10 +272,40 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(snackText)));
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e is ApiException ? e.message : 'Unable to save imported bills.');
+      _showError(e is ApiException ? e.message : 'Unable to save imported bills.');
     } finally {
       if (mounted) setState(() => _importing = false);
     }
+  }
+
+  static const _providers = {
+    'spaylater': 'Shopee SPayLater',
+    'sloan': 'Shopee SLoan',
+    'gloan': 'GCash GLoan',
+  };
+
+  void _switchTab(int tab) {
+    FocusScope.of(context).unfocus();
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    setState(() {
+      _tabIndex = tab;
+      _error = null;
+    });
+  }
+
+  String get _defaultLandName => switch (_provider) {
+    'gloan' => 'GLoan',
+    'sloan' => 'SLoan',
+    _ => 'SPayLater Hub',
+  };
+
+  void _chooseProvider(String provider) {
+    if (provider == _provider) return;
+    _switchTab(_tabIndex);
+    setState(() {
+      _provider = provider;
+      if (widget.targetLand == null) _landNameController.text = _defaultLandName;
+    });
   }
 
   @override
@@ -256,140 +313,279 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
     final controller = LoanOwnerScope.of(context);
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    final reviewing = _scanned != null;
+    final choosing = !reviewing && !_scanning;
+    final art = _provider == 'spaylater'
+        ? landStageAssetPath('spaylater', 3)
+        : planetStageAssetPath(_provider, 3);
+    final title = reviewing
+        ? switch (_reviewLoans.length) {
+            0 => 'Review bill',
+            1 => 'Review loan',
+            _ => 'Review loans',
+          }
+        : _providers[_provider]!;
+    final header = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+      child: Row(
+        children: [
+          Image.asset(
+            art,
+            width: 52,
+            height: 52,
+            filterQuality: FilterQuality.none,
+            excludeFromSemantics: true,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: PopupMenuButton<String>(
+              enabled: choosing && widget.targetLand == null,
+              tooltip: 'Change provider',
+              initialValue: _provider,
+              position: PopupMenuPosition.under,
+              onSelected: _chooseProvider,
+              itemBuilder: (_) => [
+                for (final p in _providers.entries)
+                  CheckedPopupMenuItem(value: p.key, checked: _provider == p.key, child: Text(p.value)),
+              ],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    reviewing ? _providers[_provider]! : 'Import from',
+                    style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                  Row(
+                    children: [
+                      Flexible(child: Text(title, style: tt.headlineSmall)),
+                      if (choosing && widget.targetLand == null)
+                        Icon(Icons.expand_more_rounded, color: cs.primary),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Close',
+            onPressed: _importing ? null : () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close_rounded),
+          ),
+        ],
+      ),
+    );
 
     return Dialog(
       backgroundColor: cs.surfaceContainerLowest,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(LoanOwnerRadius.xl),
         side: BorderSide(color: cs.outlineVariant),
       ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 640, maxHeight: 760),
+        constraints: const BoxConstraints(maxWidth: 580, maxHeight: 760),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            // On short screens (especially with the keyboard open), let the
+            // header scroll away so that the text field remains usable.
+            final compact = box.maxHeight < 420 || MediaQuery.textScalerOf(context).scale(16) > 22;
+            final footer = _buildActions(controller);
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!compact) header,
+                Flexible(
+                  child: Scrollbar(
+                    controller: _scroll,
+                    child: SingleChildScrollView(
+                      controller: _scroll,
+                      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (compact) header,
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (choosing) ...[
+                                  _ImportTabs(selected: _tabIndex, onSelected: _switchTab),
+                                  const SizedBox(height: 18),
+                                ],
+                                if (_error != null) ...[
+                                  Semantics(
+                                    liveRegion: true,
+                                    child: Container(
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: cs.errorContainer,
+                                        borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
+                                      ),
+                                      child: Text(
+                                        _error!,
+                                        style: tt.bodyMedium?.copyWith(color: cs.onErrorContainer),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                ],
+                                if (_scanning)
+                                  _ScanStatus(images: _tabIndex == 1 ? _screenshots.length : 0)
+                                else if (reviewing)
+                                  _buildReviewStep(context, controller)
+                                else if (_tabIndex == 0)
+                                  _buildCaptureGuideTab(context)
+                                else if (_tabIndex == 1)
+                                  _buildUploadScreenshotTab(context)
+                                else
+                                  _buildPasteTextTab(context),
+                              ],
+                            ),
+                          ),
+                          if (compact) footer,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                if (!compact) footer,
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActions(LoanOwnerController controller) {
+    final loans = _reviewLoans.where((l) => l.selected).length;
+    final items = _reviewItems.where((i) => i.selected).length;
+    final bills = _reviewBills.where((b) => b.selected).length;
+    final count = _screenshots.length;
+    final reviewing = _scanned != null;
+    final String label;
+    final IconData icon;
+    final VoidCallback? action;
+    if (_scanning) {
+      label = 'Cancel scan';
+      icon = Icons.close;
+      action = _cancelScan;
+    } else if (reviewing) {
+      label = _importing
+          ? 'Importing…'
+          : _reviewLoans.isNotEmpty
+          ? 'Import $loans ${loans == 1 ? 'loan' : 'loans'}'
+          : 'Import $items ${items == 1 ? 'item' : 'items'} & $bills ${bills == 1 ? 'bill' : 'bills'}';
+      icon = Icons.check_rounded;
+      action = _importing || loans + items + bills == 0 ? null : () => _confirmImport(controller);
+    } else if (_tabIndex == 2) {
+      label = 'Review text';
+      icon = Icons.text_snippet_outlined;
+      action = _rawTextController.text.trim().isEmpty ? null : () => _runScan(controller, useImages: false);
+    } else if (_visionAvailable == false) {
+      label = 'Paste bill text';
+      icon = Icons.content_paste_rounded;
+      action = () => _switchTab(2);
+    } else if (_tabIndex == 0 || count == 0) {
+      label = count == 0 ? 'Choose screenshots' : 'View screenshots';
+      icon = Icons.add_photo_alternate_outlined;
+      action = () {
+        _switchTab(1);
+        if (count == 0) _pickScreenshot();
+      };
+    } else {
+      label = _error != null ? 'Try again' : 'Scan $count ${count == 1 ? 'screenshot' : 'screenshots'}';
+      icon = _error != null ? Icons.refresh_rounded : Icons.document_scanner_outlined;
+      action = () => _runScan(controller, useImages: true);
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        children: [
+          if (reviewing) ...[
+            IconButton.outlined(
+              tooltip: 'Back to input',
+              onPressed: _importing
+                  ? null
+                  : () {
+                      _switchTab(_tabIndex);
+                      setState(() => _scanned = null);
+                    },
+              icon: const Icon(Icons.arrow_back_rounded),
+            ),
+            const SizedBox(width: 10),
+          ],
+          Expanded(
+            child: _scanning
+                ? OutlinedButton.icon(onPressed: action, icon: Icon(icon, size: 18), label: Text(label))
+                : FilledButton.icon(
+                    onPressed: action,
+                    icon: _importing
+                        ? const SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(icon, size: 19),
+                    label: Text(label, textAlign: TextAlign.center),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String get _captureTip => switch (_provider) {
+    'gloan' =>
+      'Expand “View Breakdown of Charges”. Include the due date, total due, amount paid and payment schedule.',
+    'sloan' =>
+      'Capture all repayment rows in Loan Details, or use Outstanding Loans to add several loans at once.',
+    _ =>
+      'Include the installment rows in Bill Details. Add My Bills to capture overdue and upcoming payments.',
+  };
+
+  Widget _buildCaptureGuideTab(BuildContext context) {
+    final tt = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('What to capture', style: tt.titleMedium),
+        const SizedBox(height: 4),
+        Text(_captureTip, style: tt.bodyMedium),
+        const SizedBox(height: 14),
+        RecommendedScreenshotExamples(provider: _provider),
+        const SizedBox(height: 16),
+        const _GuideChecklistRow(ok: true, text: 'Check that the dates and centavos are readable.'),
+        const _GuideChecklistRow(ok: false, text: 'Hide passwords, PINs, one-time codes and card numbers.'),
+      ],
+    );
+  }
+
+  void _previewScreenshot(_PickedScreenshot shot) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => Dialog(
+        insetPadding: const EdgeInsets.all(12),
+        clipBehavior: Clip.antiAlias,
         child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Header
-            Padding(
-              padding: const EdgeInsets.fromLTRB(22, 18, 12, 12),
-              child: Row(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: cs.primaryContainer,
-                      borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-                    ),
-                    child: Icon(Icons.document_scanner_outlined, color: cs.onPrimaryContainer),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _scanned != null
-                              ? 'Review Scanned Bill'
-                              : 'SPayLater & Loan Bill Importer',
-                          style: tt.headlineSmall,
-                        ),
-                        Text(
-                          _scanned != null
-                              ? 'Verify centavos, [k/n] terms, and assign co-owners before importing.'
-                              : 'Scan a scrolling screenshot or paste copied bill text for automatic setup.',
-                          style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Close',
-                    onPressed: () => Navigator.of(context).pop(null),
-                    icon: const Icon(Icons.close),
-                  ),
-                ],
+            ListTile(
+              title: Text(shot.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              trailing: IconButton(
+                tooltip: 'Close preview',
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close),
               ),
             ),
-            const Divider(height: 1),
-
-            // Mode Tabs (hidden once in Review step)
-            if (_scanned == null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OrchardFilterChip(
-                      label: '1. How to Screenshot',
-                      selected: _tabIndex == 0,
-                      onTap: () => setState(() {
-                        _tabIndex = 0;
-                        _error = null;
-                      }),
-                    ),
-                    OrchardFilterChip(
-                      label: '2. Upload Screenshot',
-                      selected: _tabIndex == 1,
-                      onTap: () => setState(() {
-                        _tabIndex = 1;
-                        _error = null;
-                      }),
-                    ),
-                    OrchardFilterChip(
-                      label: '3. Paste Bill Text',
-                      selected: _tabIndex == 2,
-                      onTap: () => setState(() {
-                        _tabIndex = 2;
-                        _error = null;
-                      }),
-                    ),
-                  ],
-                ),
-              ),
-
-            // Body
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (_error != null) ...[
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: cs.errorContainer.withValues(alpha: 0.65),
-                          borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(Icons.info_outline, size: 18, color: cs.onErrorContainer),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                _error!,
-                                style: tt.bodySmall?.copyWith(color: cs.onErrorContainer),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (_scanned != null)
-                      _buildReviewStep(context, controller)
-                    else if (_tabIndex == 0)
-                      _buildCaptureGuideTab(context)
-                    else if (_tabIndex == 1)
-                      _buildUploadScreenshotTab(context, controller)
-                    else
-                      _buildPasteTextTab(context, controller),
-                  ],
-                ),
+            Expanded(
+              child: InteractiveViewer(
+                maxScale: 12,
+                child: SizedBox.expand(child: Image.memory(shot.bytes, fit: BoxFit.contain)),
               ),
             ),
           ],
@@ -398,394 +594,137 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
     );
   }
 
-  Widget _buildCaptureGuideTab(BuildContext context) {
+  Widget _buildUploadScreenshotTab(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-
-    final guideSubtitle = switch (_provider) {
-      'gloan' =>
-        'Expand "View Breakdown of Charges" before snapping so Principal, Interest, Amount Paid, and 0 of 9 paid schedule import onto your GLoan Planet.',
-      'sloan' =>
-        'Snap a scrolling "Loan Details" screenshot (down to 1/12) so already-Paid months auto-credit your SLoan Planet, or snap "Outstanding Loans" to add all active SLoans at once.',
-      _ =>
-        'Uploading both your latest Bill Details AND your My Bills (Unpaid) screen lets LoanOwner import every [k/n] installment item, Cash Advance, Overdue bill, and future step-down total automatically.',
-    };
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text('Choose App to View Recommended Screenshot Example', style: tt.labelLarge),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final p in const [
-              ('spaylater', 'Shopee SPayLater'),
-              ('sloan', 'Shopee SLoan'),
-              ('gloan', 'GCash GLoan'),
-            ])
-              OrchardFilterChip(
-                label: p.$2,
-                selected: _provider == p.$1,
-                onTap: () => setState(() => _provider = p.$1),
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: cs.secondaryContainer.withValues(alpha: 0.4),
-            borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
-            border: Border.all(color: cs.secondary.withValues(alpha: 0.35)),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(Icons.tips_and_updates_outlined, color: cs.secondary, size: 20),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _provider == 'gloan'
-                          ? 'Recommended GLoan Screenshot'
-                          : _provider == 'sloan'
-                              ? 'Recommended SLoan Screenshots'
-                              : 'Recommended SPayLater Screenshots',
-                      style: tt.titleSmall,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      guideSubtitle,
-                      style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // Visual phone-frame recommended screenshot mockups (sanitized dummy numbers)
-        RecommendedScreenshotExamples(provider: _provider),
-        const SizedBox(height: 14),
-
-        // Do / Don't Checklist
-        OrchardCard(
-          backgroundColor: cs.surfaceContainerLow,
-          padding: const EdgeInsets.all(14),
-          borderRadius: LoanOwnerRadius.lg,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Checklist for Accurate Automatic Input', style: tt.titleSmall),
-              const SizedBox(height: 8),
-              const _GuideChecklistRow(
-                ok: true,
-                text: 'Use Light Mode & standard font size so centavos (.99, .06, .33) and [k/n] tags stay crisp.',
-              ),
-              const _GuideChecklistRow(
-                ok: true,
-                text: 'Close Messenger chat heads, screen dimmers, or floating widgets before snapping.',
-              ),
-              const _GuideChecklistRow(
-                ok: true,
-                text: 'Wait until the full list finishes loading before starting a scrolling screenshot.',
-              ),
-              const _GuideChecklistRow(
-                ok: false,
-                text: 'Never capture OTP codes, MPIN, passwords, or full card numbers — only bill & loan details.',
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          alignment: WrapAlignment.end,
-          children: [
-            OutlinedButton.icon(
-              onPressed: () => setState(() => _tabIndex = 2),
-              icon: const Icon(Icons.content_paste_go, size: 17),
-              label: const Text('Or Paste Copied Text'),
-            ),
-            FilledButton.icon(
-              onPressed: () => setState(() => _tabIndex = 1),
-              icon: const Icon(Icons.upload_file_outlined, size: 18),
-              label: const Text('Ready — Upload Screenshots'),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildUploadScreenshotTab(BuildContext context, LoanOwnerController controller) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text('Select Provider', style: tt.labelLarge),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final p in const [
-              ('spaylater', 'Shopee SPayLater'),
-              ('sloan', 'Shopee SLoan'),
-              ('gloan', 'GCash GLoan'),
-            ])
-              OrchardFilterChip(
-                label: p.$2,
-                selected: _provider == p.$1,
-                onTap: () => setState(() {
-                  _provider = p.$1;
-                  if (widget.targetLand == null) {
-                    _landNameController.text =
-                        p.$1 == 'spaylater' ? 'SPayLater Hub' : p.$1 == 'gloan' ? 'GLoan' : 'SLoan';
-                  }
-                }),
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-
-        if (_visionAvailable == false) ...[
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: cs.primaryContainer.withValues(alpha: 0.35),
-              borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-              border: Border.all(color: cs.primary.withValues(alpha: 0.3)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.auto_awesome, size: 16, color: cs.primary),
-                    const SizedBox(width: 6),
-                    Text('Image OCR Setup Note', style: tt.titleSmall),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  controller.usingLiveApi
-                      ? 'Automatic image scanning uses Gemini Vision on your Cloudflare Worker. Add your key with `npx wrangler secret put GEMINI_API_KEY`, or use "3. Paste Bill Text" right now for instant zero-key parsing.'
-                      : 'Connect to your Cloudflare Worker with `GEMINI_API_KEY` for automatic image scanning, or switch to "3. Paste Bill Text" for instant offline parsing right now.',
-                  style: tt.bodySmall,
-                ),
-              ],
-            ),
-          ),
+    if (_visionAvailable == false) {
+      return Column(
+        children: [
+          Icon(Icons.content_paste_go_rounded, size: 36, color: cs.primary),
           const SizedBox(height: 12),
+          Text('Screenshot scanning is unavailable', textAlign: TextAlign.center, style: tt.titleMedium),
+          const SizedBox(height: 6),
+          Text(
+            'Open your screenshot in Photos or Google Lens and copy the text. You can still review and import the details here.',
+            textAlign: TextAlign.center,
+            style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+          ),
         ],
-
-        // Upload dropzone card
-        InkWell(
-          onTap: _scanning ? null : _pickScreenshot,
-          borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerLow,
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_screenshots.isEmpty)
+          Material(
+            color: cs.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
-              border: Border.all(color: cs.primary.withValues(alpha: 0.45), width: 1.5),
+              side: BorderSide(color: cs.outlineVariant),
             ),
-            child: Column(
-              children: [
-                Icon(Icons.add_photo_alternate_outlined, size: 36, color: cs.primary),
-                const SizedBox(height: 8),
-                Text(
-                  _screenshots.isEmpty
-                      ? 'Tap to select ${_provider == 'gloan' ? 'GLoan' : _provider == 'sloan' ? 'SLoan' : 'Bill Details & My Bills'} screenshots'
-                      : 'Add another screenshot (${_screenshots.length}/3 attached)',
-                  style: tt.titleSmall,
-                  textAlign: TextAlign.center,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: _pickScreenshot,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 24),
+                child: Column(
+                  children: [
+                    Icon(Icons.add_photo_alternate_outlined, size: 38, color: cs.primary),
+                    const SizedBox(height: 10),
+                    Text('Add up to 3 screenshots', style: tt.titleMedium, textAlign: TextAlign.center),
+                    const SizedBox(height: 4),
+                    Text('PNG, JPG or WebP · 9 MB each', style: tt.bodySmall, textAlign: TextAlign.center),
+                  ],
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  'PNG, JPG, or WebP · Scrolling screenshots supported',
-                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                ),
-              ],
+              ),
             ),
-          ),
-        ),
-
-        if (_screenshots.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              for (var i = 0; i < _screenshots.length; i++)
-                Container(
-                  width: 150,
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: cs.surfaceContainerLowest,
-                    borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-                    border: Border.all(color: cs.outlineVariant),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Stack(
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(LoanOwnerRadius.sm),
-                            child: Image.memory(
-                              _screenshots[i].bytes,
-                              height: 100,
-                              width: double.infinity,
-                              fit: BoxFit.cover,
-                            ),
-                          ),
-                          Positioned(
-                            top: 4,
-                            right: 4,
-                            child: InkWell(
-                              onTap: () => setState(() => _screenshots.removeAt(i)),
-                              child: Container(
-                                padding: const EdgeInsets.all(4),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.65),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(Icons.close, size: 14, color: Colors.white),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        _screenshots[i].name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: tt.labelSmall,
-                      ),
-                      Text(
-                        '${(_screenshots[i].bytes.length / 1024).round()} KB',
-                        style: LoanOwnerTheme.monoSm(context, color: cs.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
+          )
+        else ...[
+          Text('Screenshots (${_screenshots.length}/3)', style: tt.titleMedium),
+          const SizedBox(height: 4),
+          for (final shot in _screenshots)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: ClipRRect(
+                borderRadius: BorderRadius.circular(LoanOwnerRadius.sm),
+                child: Image.memory(shot.bytes, width: 44, height: 56, cacheWidth: 132, fit: BoxFit.cover),
+              ),
+              title: Text(shot.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.titleSmall),
+              subtitle: Text(
+                '${(shot.bytes.length / 1024).ceil()} KB · Preview',
+                style: tt.bodySmall?.copyWith(color: cs.primary),
+              ),
+              onTap: () => _previewScreenshot(shot),
+              trailing: IconButton(
+                tooltip: 'Remove ${shot.name}',
+                onPressed: () => setState(() {
+                  _error = null;
+                  _screenshots.remove(shot);
+                }),
+                icon: const Icon(Icons.delete_outline_rounded),
+              ),
+            ),
+          if (_screenshots.length < 3)
+            OutlinedButton.icon(
+              onPressed: _pickScreenshot,
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('Add another screenshot'),
+            ),
         ],
-
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            TextButton.icon(
-              onPressed: () => setState(() => _tabIndex = 0),
-              icon: const Icon(Icons.help_outline, size: 16),
-              label: const Text('View Screenshot Guide'),
-            ),
-            FilledButton.icon(
-              onPressed: _scanning || _screenshots.isEmpty
-                  ? null
-                  : () => _runScan(controller, useImages: true),
-              icon: _scanning
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.auto_fix_high, size: 18),
-              label: Text(_scanning ? 'Scanning...' : 'Scan Screenshot(s)'),
-            ),
-          ],
+        const SizedBox(height: 18),
+        Text('Before you scan', style: tt.titleSmall),
+        const SizedBox(height: 8),
+        _GuideChecklistRow(ok: true, text: _captureTip),
+        const _GuideChecklistRow(
+          ok: false,
+          text: 'Gemini processes these images. Hide PINs, one-time codes and card numbers.',
         ),
+        if (_error != null)
+          TextButton(onPressed: () => _switchTab(2), child: const Text('Paste text instead')),
       ],
     );
   }
 
-  Widget _buildPasteTextTab(BuildContext context, LoanOwnerController controller) {
-    final cs = Theme.of(context).colorScheme;
+  Widget _buildPasteTextTab(BuildContext context) {
     final tt = Theme.of(context).textTheme;
-
+    final example = switch (_provider) {
+      'gloan' =>
+        'Loan Due on Dec 29, 2026\nTotal Amount Due ₱314.06\nAmount Paid ₱0.00 out of 2,827.70\nPayment Schedule 0 of 9 paid',
+      'sloan' =>
+        'Outstanding Loans\nWithdraw Date: 24 May 2026\n₱9,500\n₱1,280.91 due on every 24th\n5/12 unpaid',
+      _ =>
+        'Dec 2026 Bill Details\nUnpaid Amount ₱5,746.99\nDue Date 15 Jan 2027\n[2/12] Cash Advance ₱225.84',
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Select Provider', style: tt.labelLarge),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final p in const [
-              ('spaylater', 'Shopee SPayLater'),
-              ('sloan', 'Shopee SLoan'),
-              ('gloan', 'GCash GLoan'),
-            ])
-              OrchardFilterChip(
-                label: p.$2,
-                selected: _provider == p.$1,
-                onTap: () => setState(() => _provider = p.$1),
-              ),
-          ],
-        ),
-        const SizedBox(height: 10),
+        Text('Bill text', style: tt.titleMedium),
+        const SizedBox(height: 4),
         Text(
-          'On Android, open your screenshot in Photos / Google Lens, tap "Copy text", and paste it below. Parses every [k/n] item, Cash Advance, Due Date, and Overdue monthly bill instantly (works offline too!).',
-          style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+          'Copy the text from your screenshot using Photos or Google Lens. You can check the details before importing.',
+          style: tt.bodyMedium,
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         TextField(
           controller: _rawTextController,
-          maxLines: 8,
+          minLines: 5,
+          maxLines: 9,
           style: LoanOwnerTheme.monoSm(context),
-          onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(
-            alignLabelWithHint: true,
-            hintText:
-                'Dec 2026 Bill Details\nUnpaid Amount ₱5,746.99\nDue Date 15 Jan 2027\n05 Dec - 04 Jan\n[2/12] Cash Advance (Converted to SLoans) ₱225.84\n[3/12] Infinix XPAD 30e Series ₱1,389.08\n...\nNov Overdue Due Date 15 Dec 2026 ₱6,551.74',
+          onChanged: (_) => setState(() => _error = null),
+          decoration: InputDecoration(
+            hintText: example,
+            hintMaxLines: 7,
+            suffixIcon: _rawTextController.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Clear text',
+                    onPressed: () => setState(() {
+                      _error = null;
+                      _rawTextController.clear();
+                    }),
+                    icon: const Icon(Icons.clear_rounded),
+                  ),
           ),
-        ),
-        const SizedBox(height: 14),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            TextButton.icon(
-              onPressed: () => setState(() => _tabIndex = 0),
-              icon: const Icon(Icons.help_outline, size: 16),
-              label: const Text('How to Capture'),
-            ),
-            FilledButton.icon(
-              onPressed: _scanning || _rawTextController.text.trim().isEmpty
-                  ? null
-                  : () => _runScan(controller, useImages: false),
-              icon: _scanning
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.bolt, size: 18),
-              label: Text(_scanning ? 'Parsing...' : 'Parse Bill Text'),
-            ),
-          ],
         ),
       ],
     );
@@ -797,10 +736,8 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
     final scanned = _scanned!;
     final selectedItems = _reviewItems.where((i) => i.selected).toList();
     final selectedBills = _reviewBills.where((b) => b.selected).toList();
-    final selectedLoans = _reviewLoans.where((l) => l.selected).toList();
-    final selectedItemsMonthly = roundPesos(
-      selectedItems.fold<double>(0.0, (s, i) => s + i.monthlyAmount),
-    );
+    final selectedLoans = _reviewLoans.where((l) => l.selected);
+    final selectedItemsMonthly = roundPesos(selectedItems.fold<double>(0.0, (s, i) => s + i.monthlyAmount));
     final selectedBillsTotal = roundPesos(
       selectedBills.where((b) => b.status != 'paid').fold<double>(0.0, (s, b) => s + b.billAmount),
     );
@@ -811,52 +748,40 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Summary KPI strip
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: cs.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
-            border: Border.all(color: cs.outlineVariant),
+        if (_reviewLoans.isNotEmpty) ...[
+          Text('Destination · ${planetDisplayName(_reviewLoans.first.provider)}', style: tt.titleMedium),
+          const SizedBox(height: 4),
+          Text(
+            'Check the amounts and due dates. A matching loan ID updates the existing loan.',
+            style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
           ),
-          child: Wrap(
-            spacing: 16,
+          if (_reviewLoans.length > 1) ...[
+            const SizedBox(height: 12),
+            Text(
+              '${selectedLoans.length} of ${_reviewLoans.length} selected · ${formatPeso(selectedLoansRemaining, alwaysShowCentavos: true)} left',
+              style: tt.titleSmall?.copyWith(color: cs.primary),
+            ),
+          ],
+        ] else
+          Wrap(
+            spacing: 18,
             runSpacing: 10,
             children: [
-              _ReviewStat(
-                label: 'Provider',
-                value: _provider == 'spaylater'
-                    ? 'SPayLater'
-                    : _provider == 'gloan'
-                        ? 'GLoan'
-                        : 'SLoan',
-              ),
-              _ReviewStat(
-                label: 'Due Day',
-                value: '${formatOrdinalDay(scanned.billingDay)} / mo',
-              ),
-              if (selectedLoans.isNotEmpty)
-                _ReviewStat(
-                  label: 'Loans (${selectedLoans.length})',
-                  value: '${formatPeso(selectedLoansRemaining, alwaysShowCentavos: true)} left',
-                  valueColor: cs.primary,
-                )
-              else ...[
+              _ReviewStat(label: 'Due day', value: formatOrdinalDay(scanned.billingDay)),
+              if (selectedItems.isNotEmpty)
                 _ReviewStat(
                   label: 'Items (${selectedItems.length})',
                   value: '${formatPeso(selectedItemsMonthly, alwaysShowCentavos: true)}/mo',
                   valueColor: cs.primary,
                 ),
-                if (selectedBills.isNotEmpty)
-                  _ReviewStat(
-                    label: 'Unpaid Bills (${selectedBills.length})',
-                    value: formatPeso(selectedBillsTotal, alwaysShowCentavos: true),
-                    valueColor: cs.tertiary,
-                  ),
-              ],
+              if (selectedBills.isNotEmpty)
+                _ReviewStat(
+                  label: 'Unpaid bills (${selectedBills.where((b) => b.status != 'paid').length})',
+                  value: formatPeso(selectedBillsTotal, alwaysShowCentavos: true),
+                  valueColor: cs.tertiary,
+                ),
             ],
           ),
-        ),
 
         if (scanned.warnings.isNotEmpty) ...[
           const SizedBox(height: 10),
@@ -868,137 +793,24 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final w in scanned.warnings)
-                  Text('• $w', style: tt.bodySmall),
-              ],
+              children: [for (final w in scanned.warnings) Text('• $w', style: tt.bodySmall)],
             ),
           ),
         ],
 
         const SizedBox(height: 12),
         if (_reviewLoans.isNotEmpty) ...[
-          // Planet Destination Banner for SLoan / GLoan!
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: (_reviewLoans.first.provider == 'gloan'
-                      ? const Color(0xFF1A73E8)
-                      : cs.primary)
-                  .withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-              border: Border.all(
-                color: (_reviewLoans.first.provider == 'gloan'
-                        ? const Color(0xFF1A73E8)
-                        : cs.primary)
-                    .withValues(alpha: 0.35),
-              ),
-            ),
-            child: Row(
-              children: [
-                Image.asset(
-                  planetStageAssetPath(_reviewLoans.first.provider, 3),
-                  width: 44,
-                  height: 44,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, _, _) => const Icon(Icons.public, size: 32),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Planting onto ${planetDisplayName(_reviewLoans.first.provider)}',
-                        style: tt.titleSmall,
-                      ),
-                      Text(
-                        'Each loan becomes its own Land inside this Planet. Existing loans with the same Loan ID or Start Date will sync automatically (no duplicates).',
-                        style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text('Scanned Loans (${selectedLoans.length}/${_reviewLoans.length})', style: tt.titleSmall),
-          const SizedBox(height: 6),
           for (var i = 0; i < _reviewLoans.length; i++)
-            Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
-                border: Border.all(color: cs.outlineVariant),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Checkbox(
-                    value: _reviewLoans[i].selected,
-                    visualDensity: VisualDensity.compact,
-                    onChanged: (v) => setState(() {
-                      _reviewLoans[i] = _reviewLoans[i].copyWith(selected: v ?? true);
-                    }),
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(_reviewLoans[i].name, style: tt.titleSmall),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${_reviewLoans[i].lenderName}'
-                          '${_reviewLoans[i].startDate.isNotEmpty ? ' · Started ${formatMonthDayYear(_reviewLoans[i].startDate)}' : ''}'
-                          '${_reviewLoans[i].externalLoanId.isNotEmpty ? ' · ID ${_reviewLoans[i].externalLoanId}' : ''}',
-                          style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
-                        ),
-                        const SizedBox(height: 4),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            Text(
-                              '${formatPeso(_reviewLoans[i].monthlyDue, alwaysShowCentavos: true)}/mo · Due ${formatOrdinalDay(_reviewLoans[i].billingDay)}',
-                              style: LoanOwnerTheme.monoSm(context, color: cs.primary),
-                            ),
-                            Text(
-                              '${_reviewLoans[i].paidInstallments}/${_reviewLoans[i].termMonths} paid',
-                              style: LoanOwnerTheme.monoSm(context, color: cs.secondary),
-                            ),
-                            if (_reviewLoans[i].interestRate > 0)
-                              Text(
-                                '${formatRate(_reviewLoans[i].interestRate)}/mo',
-                                style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
-                              ),
-                            if (_reviewLoans[i].protectionFeeAmount > 0)
-                              Text(
-                                'Prot. ${formatPeso(_reviewLoans[i].protectionFeeAmount)}',
-                                style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Total ${formatPeso(_reviewLoans[i].totalPayable, alwaysShowCentavos: true)} · Paid ${formatPeso(_reviewLoans[i].paidAmount, alwaysShowCentavos: true)} · ${formatPeso(_reviewLoans[i].remainingAmount, alwaysShowCentavos: true)} left',
-                          style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+            _LoanReviewCard(
+              loan: _reviewLoans[i],
+              onSelected: (value) => setState(() {
+                _reviewLoans[i] = _reviewLoans[i].copyWith(selected: value);
+              }),
             ),
         ] else if (widget.targetLand == null) ...[
           TextField(
             controller: _landNameController,
-            decoration: const InputDecoration(
-              labelText: 'Land Hub Name',
-              hintText: 'SPayLater Hub',
-            ),
+            decoration: const InputDecoration(labelText: 'Land Hub Name', hintText: 'SPayLater Hub'),
           ),
           const SizedBox(height: 10),
         ] else ...[
@@ -1030,7 +842,9 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
                     : cs.surfaceContainerLow,
                 borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
                 border: Border.all(
-                  color: _reviewBills[i].status == 'overdue' ? cs.error.withValues(alpha: 0.4) : cs.outlineVariant,
+                  color: _reviewBills[i].status == 'overdue'
+                      ? cs.error.withValues(alpha: 0.4)
+                      : cs.outlineVariant,
                 ),
               ),
               child: Row(
@@ -1063,8 +877,8 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
                                 _reviewBills[i].status == 'overdue'
                                     ? 'Overdue'
                                     : _reviewBills[i].status == 'paid'
-                                        ? 'Paid'
-                                        : 'Unpaid',
+                                    ? 'Paid'
+                                    : 'Unpaid',
                                 style: tt.labelSmall?.copyWith(
                                   color: _reviewBills[i].status == 'overdue'
                                       ? cs.onError
@@ -1097,10 +911,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
         // Installment Items section with per-item Owner dropdown!
         if (_reviewItems.isNotEmpty) ...[
           const SizedBox(height: 12),
-          Text(
-            'Installment Items (${selectedItems.length}/${_reviewItems.length})',
-            style: tt.titleSmall,
-          ),
+          Text('Installment Items (${selectedItems.length}/${_reviewItems.length})', style: tt.titleSmall),
           const SizedBox(height: 2),
           Text(
             'Assign any shared order to a co-owner so LoanOwner splits each monthly bill automatically.',
@@ -1183,10 +994,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
                                 style: tt.labelSmall?.copyWith(color: cs.onSurface),
                                 items: [
                                   for (final ct in controller.caretakers)
-                                    DropdownMenuItem(
-                                      value: ct.id,
-                                      child: Text(ct.isSelf ? 'You' : ct.name),
-                                    ),
+                                    DropdownMenuItem(value: ct.id, child: Text(ct.isSelf ? 'You' : ct.name)),
                                 ],
                                 onChanged: (val) => setState(() {
                                   _reviewItems[i] = _reviewItems[i].copyWith(caretakerId: val);
@@ -1201,43 +1009,197 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
               ),
             ),
         ],
+      ],
+    );
+  }
+}
 
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          alignment: WrapAlignment.spaceBetween,
+class _ImportTabs extends StatelessWidget {
+  const _ImportTabs({required this.selected, required this.onSelected});
+
+  final int selected;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    const labels = ['Guide', 'Upload', 'Paste text'];
+    const icons = [Icons.menu_book_outlined, Icons.image_outlined, Icons.content_paste_outlined];
+    return Material(
+      color: cs.surfaceContainer,
+      borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Row(
           children: [
-            OutlinedButton.icon(
-              onPressed: _importing
-                  ? null
-                  : () => setState(() {
-                        _scanned = null;
-                        _error = null;
-                      }),
-              icon: const Icon(Icons.arrow_back, size: 16),
-              label: const Text('Back'),
-            ),
-            FilledButton.icon(
-              onPressed: _importing ? null : () => _confirmImport(controller),
-              icon: _importing
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.check_circle_outline, size: 18),
-              label: Text(
-                _importing
-                    ? 'Importing...'
-                    : selectedLoans.isNotEmpty
-                        ? 'Import ${selectedLoans.length} ${selectedLoans.length == 1 ? 'Loan' : 'Loans'} to ${planetDisplayName(selectedLoans.first.provider)}'
-                        : 'Import ${selectedItems.length} Items & ${selectedBills.length} Bills',
+            for (var i = 0; i < labels.length; i++)
+              Expanded(
+                child: Semantics(
+                  selected: i == selected,
+                  button: true,
+                  child: Material(
+                    color: selected == i ? cs.surfaceContainerLowest : Colors.transparent,
+                    borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => onSelected(i),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 6,
+                          children: [
+                            if (MediaQuery.sizeOf(context).width >= 540)
+                              Icon(
+                                icons[i],
+                                size: 18,
+                                color: i == selected ? cs.primary : cs.onSurfaceVariant,
+                              ),
+                            Text(
+                              labels[i],
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                                color: i == selected ? cs.primary : cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
-            ),
           ],
         ),
-      ],
+      ),
+    );
+  }
+}
+
+class _ScanStatus extends StatelessWidget {
+  const _ScanStatus({required this.images});
+  final int images;
+
+  @override
+  Widget build(BuildContext context) {
+    final tt = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 10),
+      child: Column(
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              images == 0
+                  ? 'Reading bill text…'
+                  : 'Scanning $images ${images == 1 ? 'screenshot' : 'screenshots'}…',
+              style: tt.titleLarge,
+              textAlign: TextAlign.center,
+            ),
+          ),
+          const SizedBox(height: 18),
+          const LinearProgressIndicator(minHeight: 6, borderRadius: BorderRadius.all(Radius.circular(8))),
+          const SizedBox(height: 14),
+          Text(
+            images == 0
+                ? 'You’ll review the details before importing.'
+                : 'You can cancel and retry without choosing your images again.',
+            textAlign: TextAlign.center,
+            style: tt.bodyMedium,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LoanReviewCard extends StatelessWidget {
+  const _LoanReviewCard({required this.loan, required this.onSelected});
+
+  final ScannedLoanSummary loan;
+  final ValueChanged<bool> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    String money(double amount) => formatPeso(amount, alwaysShowCentavos: true);
+    final paidOff = loan.remainingAmount == 0;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: loan.selected ? cs.surfaceContainerLow : cs.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(LoanOwnerRadius.lg),
+        border: Border.all(color: loan.selected ? cs.primary.withValues(alpha: .55) : cs.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          CheckboxListTile(
+            controlAffinity: ListTileControlAffinity.trailing,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+            value: loan.selected,
+            onChanged: (v) => onSelected(v ?? false),
+            title: Text(loan.name, style: tt.titleMedium),
+            subtitle: Text(
+              [
+                loan.lenderName,
+                if (loan.externalLoanId.isNotEmpty && !loan.name.contains(loan.externalLoanId))
+                  'ID ${loan.externalLoanId}',
+                if (loan.startDate.isNotEmpty) 'Started ${formatMonthDayYear(loan.startDate)}',
+              ].join(' · '),
+              style: tt.bodySmall,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Divider(height: 16),
+                Text(
+                  paidOff ? 'Paid in full' : 'Due ${formatMonthDayYear(loan.nextDueDate)}',
+                  style: tt.titleSmall,
+                ),
+                if (!paidOff)
+                  Text(
+                    money(loan.monthlyDue),
+                    style: LoanOwnerTheme.headline(context, fontSize: 28, color: cs.primary),
+                  ),
+                const SizedBox(height: 12),
+                Text('${loan.paidInstallments} of ${loan.termMonths} installments paid', style: tt.bodySmall),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(
+                  value: loan.paidInstallments / loan.termMonths,
+                  minHeight: 7,
+                  color: cs.secondary,
+                  backgroundColor: cs.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 22,
+                  runSpacing: 10,
+                  children: [
+                    _ReviewStat(label: 'Paid', value: money(loan.paidAmount), valueColor: cs.secondary),
+                    _ReviewStat(label: 'Remaining', value: money(loan.remainingAmount)),
+                    _ReviewStat(label: 'Total', value: money(loan.totalPayable)),
+                    if (loan.interestRate > 0)
+                      _ReviewStat(label: 'Monthly interest', value: formatRate(loan.interestRate)),
+                    if (loan.protectionFeeAmount > 0)
+                      _ReviewStat(label: 'Protection fee', value: money(loan.protectionFeeAmount)),
+                    if (loan.penaltiesAmount > 0)
+                      _ReviewStat(label: 'Penalties', value: money(loan.penaltiesAmount)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1260,7 +1222,7 @@ class _GuideChecklistRow extends StatelessWidget {
           Icon(
             ok ? Icons.check_circle_outline : Icons.shield_outlined,
             size: 16,
-            color: ok ? cs.secondary : cs.error,
+            color: ok ? cs.secondary : cs.onSurfaceVariant,
           ),
           const SizedBox(width: 8),
           Expanded(child: Text(text, style: tt.bodySmall)),
