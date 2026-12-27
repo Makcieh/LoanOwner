@@ -7,6 +7,7 @@ import '../../../domain/models/models.dart';
 import '../../core/theme/loanowner_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/add_product_dialog.dart';
+import '../../core/widgets/all_paid_button.dart';
 import '../../core/widgets/app_shell.dart';
 import '../../core/widgets/bill_screenshot_import_dialog.dart';
 import '../../core/widgets/floating_land_island.dart';
@@ -559,9 +560,24 @@ class _LandDetailViewState extends State<LandDetailView> {
             ],
           ),
           if (!land.isDone) ...[
-            if (land.owners.length > 1) ...[
+            if (land.owners.length > 1 || land.isSpayLater) ...[
               const SizedBox(height: 10),
-              Text('Who paid?', style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                children: [
+                  Text('Who paid?', style: tt.labelMedium),
+                  if (land.isSpayLater) AllPaidButton(
+                    land: land,
+                    method: _selectedMethod,
+                    enabled: !_submitting,
+                    onSaved: (updated) => setState(() {
+                      _selectedPayerId = updated.defaultPayerId;
+                      _amountController.text = updated.isDone ? '' : formatPesoInput(updated.nextInstallmentDue);
+                    }),
+                  ),
+                ],
+              ),
               const SizedBox(height: 6),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,

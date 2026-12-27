@@ -6,6 +6,7 @@ import '../../../data/services/cloudflare_api_client.dart';
 import '../../../domain/models/models.dart';
 import '../theme/loanowner_theme.dart';
 import '../utils/formatters.dart';
+import 'all_paid_button.dart';
 import 'tactile_components.dart';
 
 Future<void> showQuickPaymentDialog(BuildContext context, LandPlot land) async {
@@ -146,9 +147,21 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                   ),
                 ],
               ),
-              if (widget.land.owners.length > 1) ...[
+              if (widget.land.owners.length > 1 || widget.land.isSpayLater) ...[
                 const SizedBox(height: 12),
-                Text('Who paid?', style: tt.labelMedium),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  children: [
+                    Text('Who paid?', style: tt.labelMedium),
+                    if (widget.land.isSpayLater) AllPaidButton(
+                      land: widget.land,
+                      method: _selectedMethod,
+                      enabled: !_submitting,
+                      onSaved: (_) => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 6),
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,

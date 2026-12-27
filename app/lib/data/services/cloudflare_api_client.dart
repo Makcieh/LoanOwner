@@ -349,6 +349,7 @@ class CloudflareApiClient {
     required String method,
     required String referenceNote,
     String? billMonth,
+    Map<String, double>? ownerPayments,
   }) async {
     final res = await _client.post(
       _uri('/api/payments'),
@@ -360,6 +361,7 @@ class CloudflareApiClient {
         'method': method,
         'referenceNote': referenceNote,
         if (billMonth != null && billMonth.isNotEmpty) 'billMonth': billMonth,
+        'ownerPayments': ?ownerPayments,
       }),
     );
     return _decodeResponse(res);

@@ -4,6 +4,7 @@ import '../../../data/services/cloudflare_api_client.dart';
 import '../../../domain/models/models.dart';
 import '../theme/loanowner_theme.dart';
 import '../utils/formatters.dart';
+import 'all_paid_button.dart';
 import 'tactile_components.dart';
 
 /// Shopee `My Bills`-inspired monthly bills tracker for SPayLater & itemized loans.
@@ -688,6 +689,14 @@ class _MonthlyBillDetailSheetState extends State<_MonthlyBillDetailSheet> {
                             : 'Pay ${bill.monthLabel} Bill (${formatPeso(bill.remainingAmount, alwaysShowCentavos: true)})',
                       ),
                     ),
+                    if (widget.land.isSpayLater && widget.land.owners.length > 1 &&
+                        widget.land.bills.where((b) => !b.isPaid).firstOrNull?.billMonth == bill.billMonth)
+                      AllPaidButton(
+                        land: widget.land,
+                        method: _method,
+                        enabled: !_paying,
+                        onSaved: (_) => Navigator.pop(context),
+                      ),
                   ],
                 ],
               ),

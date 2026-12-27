@@ -161,6 +161,15 @@ class LoanOwnerController extends ChangeNotifier {
   List<PaymentRecord> paymentsForLand(String landId) =>
       _payments.where((p) => p.landId == landId).toList();
 
+  Future<Map<String, double>> spayLaterShares(LandPlot land, MonthlyBill bill) async {
+    // The dashboard only loads the latest 100 transactions. Get the complete
+    // payment history for a partial statement before assigning its balance.
+    final history = _usingLiveApi && bill.paidAmount > 0
+        ? await _api.fetchPayments(landId: land.id)
+        : paymentsForLand(land.id);
+    return unpaidBillShares(land, bill, history);
+  }
+
   void toggleThemeMode() {
     _themeMode = _themeMode == ThemeMode.light ? ThemeMode.dark : ThemeMode.light;
     if (_persist) {
@@ -710,6 +719,7 @@ class LoanOwnerController extends ChangeNotifier {
     required String method,
     String referenceNote = '',
     String? billMonth,
+    Map<String, double>? ownerPayments,
   }) async {
     if (_usingLiveApi) {
       final res = await _api.logPayment(
@@ -719,6 +729,7 @@ class LoanOwnerController extends ChangeNotifier {
         method: method,
         referenceNote: referenceNote,
         billMonth: billMonth,
+        ownerPayments: ownerPayments,
       );
       await refreshAll();
       final land = LandPlot.fromJson(res['land'] as Map<String, dynamic>);
@@ -736,6 +747,7 @@ class LoanOwnerController extends ChangeNotifier {
       method: method,
       referenceNote: referenceNote,
       billMonth: billMonth,
+      ownerPayments: ownerPayments,
     );
     _syncFromDemo();
     _saveDemoIfEnabled();

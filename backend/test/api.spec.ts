@@ -612,6 +612,57 @@ describe('LoanOwner v0.1 Cloudflare Workers + D1 API', () => {
     expect(sloanAddJson.land.owners.find((o) => o.caretakerId === carlo.id)?.shareAmount).toBe(3000);
   }, 15000);
 
+  it('settles just the unpaid monthly shares together and restores a deleted share', async () => {
+    const signup = await apiFetch('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ fullName: 'Bill Tester', email: 'sharedbill@example.com', password: 'password123' }),
+    });
+    const { token } = await signup.json() as { token: string };
+    const post = (path: string, payload: unknown) =>
+      apiFetch(path, { method: 'POST', body: JSON.stringify(payload) }, token);
+    const pay = (payload: unknown) => post('/api/payments', payload);
+    const { caretaker } = await (await post('/api/owners', { name: 'Carlo' })).json() as { caretaker: { id: string } };
+    const friend = caretaker.id;
+    const order = { name: 'Shoes', amount: 2000, totalAmount: 2000, monthlyDue: 1000, termMonths: 2, isZeroInterest: true };
+    const hub = await post('/api/lands', {
+      name: 'SPayLater Hub', planType: 'spaylater', structureType: 'farm', totalAmount: 3000,
+      termMonths: 2, monthlyDue: 1500, dueDate: '2027-01-05', billingDay: 5,
+      products: [order, { ...order, name: 'Watch', amount: 1000, totalAmount: 1000, monthlyDue: 500, caretakerId: friend }],
+    });
+    type Hub = { id: string; paidAmount: number; owners: { caretakerId: string; isSelf: boolean; paidAmount: number }[];
+      bills: { billMonth: string; remainingAmount: number; status: string }[] };
+    const { land } = await hub.json() as { land: Hub };
+    const self = land.owners.find(o => o.isSelf)!.caretakerId;
+    const billMonth = land.bills[0].billMonth;
+    const base = { landId: land.id, billMonth, method: 'ShopeePay' };
+    const partial = await pay({ ...base, caretakerId: friend, amount: 125.25, referenceNote: 'Receipt' });
+    expect(partial.status).toBe(201);
+    const remaining = { ...base, amount: 1374.75 };
+    const future = { ...base, billMonth: land.bills[1].billMonth, amount: 1500 };
+    expect((await pay({ ...future, ownerPayments: { [self]: 1000, [friend]: 500 } })).status).toBe(409);
+    expect((await pay({ ...remaining, ownerPayments: { unknown: 1374.75 } })).status).toBe(400);
+    expect((await pay({ ...remaining, ownerPayments: { [self]: 874.75, [friend]: 500 } })).status).toBe(409);
+    const group = { ...remaining, ownerPayments: { [self]: 1000, [friend]: 374.75 } };
+    const result = await pay(group);
+    expect(result.status).toBe(201);
+    const paid = await result.json() as { land: Hub; payments: { id: string; caretakerId: string; xpEarned: number }[];
+      worldProgress: { xpEarned: number } };
+    expect(paid.land.paidAmount).toBe(1500);
+    expect(paid.land.bills[0].status).toBe('paid');
+    expect(paid.land.bills[1].remainingAmount).toBe(1500);
+    expect(paid.land.owners.find(o => o.caretakerId === friend)?.paidAmount).toBe(500);
+    expect(paid.land.owners.find(o => o.isSelf)?.paidAmount).toBe(1000);
+    expect(paid.payments).toHaveLength(2);
+    expect(paid.payments.reduce((s, p) => s + p.xpEarned, 0)).toBe(paid.worldProgress.xpEarned);
+    expect((await pay(group)).status).toBe(409);
+    const friendPayment = paid.payments.find(p => p.caretakerId === friend)!;
+    const undo = await apiFetch('/api/payments/' + friendPayment.id, { method: 'DELETE' }, token);
+    expect(undo.status).toBe(200);
+    const restored = await (await apiFetch('/api/lands', {}, token)).json() as { lands: Hub[] };
+    expect(restored.lands[0].bills[0].remainingAmount).toBe(374.75);
+    expect(restored.lands[0].bills[1].remainingAmount).toBe(1500);
+  }, 15000);
+
   it('keeps sole loan owners separate from the account holder, payer and SPayLater hub', async () => {
     const signup = await apiFetch('/api/auth/signup', {
       method: 'POST',

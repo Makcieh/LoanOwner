@@ -33,6 +33,12 @@ To correct an existing loan, open it from its planet, tap **Loan owner**, and ch
 
 For **SPayLater**, you remain the account owner. Assign individual orders to the people who used your account. These choices affect tracking in LoanOwner only and do not change your account with the lender.
 
+## Record a shared SPayLater bill
+
+In **SPayLater Hub**, choose **All paid** beside **Who paid?**. Check the month, each person's unpaid share, and the total. Tap **Confirm all paid** to record everyone's contributions for the earliest unpaid bill. Later installments stay open.
+
+The Hub saves a separate history entry for each person. Removing one entry reopens that person's share. If older payments or imported amounts don’t match the item breakdown, check the bill and record payments individually.
+
 ## Import a bill
 
 From **Build** or **Create Land**, choose **Scan / Import Bill**. Select the matching provider and open **Guide** for an example.

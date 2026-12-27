@@ -331,6 +331,57 @@ void main() {
       expect(ctrl.themeMode, ThemeMode.dark);
     });
 
+    testWidgets('All paid confirms only unpaid SPayLater shares and supports undo', (tester) async {
+      final ctrl = LoanOwnerController(startAuthenticated: true);
+      final friend = await ctrl.inviteCaretaker('Carlo');
+      final self = ctrl.caretakers.firstWhere((c) => c.isSelf);
+      final hub = await ctrl.createLand(
+        name: 'SPayLater Hub', purpose: 'Shopping', category: 'shared',
+        planType: 'spaylater', structureType: 'spaylater', totalAmount: 3000, monthlyDue: 1500,
+        termMonths: 2, isZeroInterest: true, billingDay: 5, dueDate: '2027-01-05',
+        products: [
+          LandProduct(id: 'p1', name: 'Shoes', amount: 2000, monthlyDue: 1000, termMonths: 2,
+              totalAmount: 2000, isZeroInterest: true, caretakerId: self.id),
+          LandProduct(id: 'p2', name: 'Watch', amount: 1000, monthlyDue: 500, termMonths: 2,
+              totalAmount: 1000, isZeroInterest: true, caretakerId: friend.id),
+        ],
+        owners: const [],
+      );
+      await ctrl.logPayment(landId: hub.id, caretakerId: friend.id, amount: 125.25,
+          method: 'GCash', referenceNote: 'Receipt');
+      await pumpRoute(tester, route: '/lands/${hub.id}', viewport: mobileSize, controller: ctrl);
+
+      Future<void> tapLabel(String label) async {
+        final target = find.text(label).last;
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tapLabel('All paid');
+      expect(find.text('₱374.75'), findsWidgets);
+      expect(find.text('Total · ₱1,374.75'), findsOneWidget);
+      await tapLabel('Cancel');
+      expect(ctrl.paymentsForLand(hub.id), hasLength(1));
+      await tapLabel('All paid');
+      await tapLabel('Confirm all paid');
+      final updated = ctrl.findLand(hub.id)!;
+      expect(updated.paidAmount, 1500);
+      expect(updated.owners.firstWhere((o) => !o.isSelf).paidAmount, 500);
+      expect(updated.owners.firstWhere((o) => o.isSelf).paidAmount, 1000);
+      expect(updated.bills.first.isPaid, isTrue);
+      expect(updated.bills.last.remainingAmount, 1500);
+      expect(ctrl.paymentsForLand(hub.id), hasLength(3));
+      final payment = ctrl.paymentsForLand(hub.id).firstWhere((p) => p.amount == 374.75);
+      expect(payment.billMonth, hub.bills.first.billMonth);
+      await ctrl.deletePayment(payment.id);
+      await tester.pumpAndSettle();
+      final restored = ctrl.findLand(hub.id)!;
+      expect(restored.bills.first.remainingAmount, 374.75);
+      expect(await ctrl.spayLaterShares(restored, restored.bills.first), {friend.id: 374.75});
+    });
+
     testWidgets('15. Huge SPayLater Hub banner, Create Land hub notice, and Add Order for friend', (tester) async {
       final ctrl = LoanOwnerController(startAuthenticated: true);
       final hub = await ctrl.createLand(

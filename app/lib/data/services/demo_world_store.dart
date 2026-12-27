@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show mapEquals;
 import '../../domain/models/models.dart';
 import '../../ui/core/utils/formatters.dart';
 
@@ -1186,6 +1187,7 @@ class DemoWorldStore {
                   amount: p.amount,
                   method: p.method,
                   referenceNote: p.referenceNote,
+                  billMonth: p.billMonth,
                   xpEarned: p.xpEarned,
                   paidAt: p.paidAt,
                   dateLabel: p.dateLabel,
@@ -1538,6 +1540,7 @@ class DemoWorldStore {
     required String method,
     required String referenceNote,
     String? billMonth,
+    Map<String, double>? ownerPayments,
   }) {
     final index = lands.indexWhere((l) => l.id == landId);
     if (index == -1) throw StateError('Land not found');
@@ -1556,11 +1559,10 @@ class DemoWorldStore {
       orElse: () => _selfCaretaker,
     );
 
+    final shares = ownerPayments ?? {payer.id: appliedAmount};
     final updatedOwners = land.owners.map((o) {
-      if (land.soleLoanOwner != null || o.caretakerId == payer.id) {
-        return o.copyWith(paidAmount: roundPesos(o.paidAmount + appliedAmount));
-      }
-      return o;
+      final credit = land.soleLoanOwner != null ? appliedAmount : shares[o.caretakerId] ?? 0.0;
+      return o.copyWith(paidAmount: roundPesos(o.paidAmount + credit));
     }).toList();
 
     final now = DateTime.now();
@@ -1568,6 +1570,13 @@ class DemoWorldStore {
     final targetBill = billMonth != null
         ? land.bills.where((b) => b.billMonth == billMonth).firstOrNull
         : land.bills.where((b) => !b.isPaid).firstOrNull;
+    if (ownerPayments != null) {
+      if (targetBill == null || targetBill.isPaid || targetBill.remainingAmount != appliedAmount ||
+          billMonth == null || !land.isSpayLater || appliedAmount != safeAmount ||
+          !mapEquals(unpaidBillShares(land, targetBill, payments), shares)) {
+        throw StateError('The unpaid shares changed. Review the bill again.');
+      }
+    }
 
     var updatedBills = land.bills;
     if (targetBill != null) {
@@ -1641,26 +1650,34 @@ class DemoWorldStore {
 
     lands = [...lands]..[index] = updatedLand;
 
-    payments = [
-      PaymentRecord(
+    var cumulative = 0.0;
+    var assignedXp = 0;
+    final records = <PaymentRecord>[];
+    for (final entry in shares.entries) {
+      final person = caretakers.firstWhere((c) => c.id == entry.key);
+      cumulative = roundPesos(cumulative + entry.value);
+      final nextXp = (xpEarned * cumulative / appliedAmount).round();
+      records.add(PaymentRecord(
         id: _nextId('pay'),
         landId: land.id,
         landName: land.name,
-        caretakerId: payer.id,
-        caretakerName: payer.isSelf ? 'You' : payer.name,
-        caretakerInitials: payer.initials,
-        isSelf: payer.isSelf,
-        amount: appliedAmount,
+        caretakerId: person.id,
+        caretakerName: person.isSelf ? 'You' : person.name,
+        caretakerInitials: person.initials,
+        isSelf: person.isSelf,
+        amount: entry.value,
         method: method,
+        billMonth: targetBill?.billMonth,
         referenceNote: referenceNote.isNotEmpty
             ? referenceNote
             : (targetBill != null ? '${targetBill.monthLabel} Bill' : ''),
-        xpEarned: xpEarned,
+        xpEarned: nextXp - assignedXp,
         paidAt: isoNow,
         dateLabel: formatMonthDay(isoNow),
-      ),
-      ...payments,
-    ];
+      ));
+      assignedXp = nextXp;
+    }
+    payments = [...records, ...payments];
 
     _advanceGlobalQuest('payments');
     if (updatedLand.progressPercent >= 100) {
@@ -1730,6 +1747,12 @@ class DemoWorldStore {
         }
         return o;
       }).toList();
+      final bills = land.bills.map((b) {
+        if (!land.isSpayLater || b.billMonth != payment.billMonth) return b;
+        final paid = roundPesos(math.max(0, b.paidAmount - payment.amount));
+        final overdue = b.dueDate.compareTo(InstallmentCalculator.toIsoDate(DateTime.now())) < 0;
+        return b.copyWith(paidAmount: paid, status: overdue ? 'overdue' : paid > 0 ? 'partial' : 'unpaid');
+      }).toList();
       final nextDue = InstallmentCalculator.resolveNextUnpaidDueDate(
         planType: land.planType,
         totalAmount: land.totalAmount,
@@ -1738,9 +1761,12 @@ class DemoWorldStore {
         termMonths: land.termMonths,
         firstDueDate: land.effectiveFirstDueDate,
         billingDay: land.billingDay,
+        bills: land.isSpayLater ? bills : null,
       );
       lands = [...lands]..[lIdx] = land.copyWith(
           paidAmount: newPaid,
+          bills: bills,
+          monthlyDue: land.isSpayLater ? bills.where((b) => !b.isPaid).firstOrNull?.remainingAmount : null,
           dueDate: nextDue,
           dueDateLabel: formatMonthDay(nextDue),
           owners: updatedOwners,

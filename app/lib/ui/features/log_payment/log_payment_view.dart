@@ -6,6 +6,7 @@ import '../../../data/services/cloudflare_api_client.dart';
 import '../../../domain/models/models.dart';
 import '../../core/theme/loanowner_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/widgets/all_paid_button.dart';
 import '../../core/widgets/app_shell.dart';
 import '../../core/widgets/floating_land_island.dart';
 import '../../core/widgets/tactile_components.dart';
@@ -570,7 +571,25 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 ],
               ),
               const SizedBox(height: 16),
-              Text('Who made this payment?', style: tt.labelLarge),
+              Wrap(
+                spacing: 12,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('Who made this payment?', style: tt.labelLarge),
+                  if (selectedLand.isSpayLater) AllPaidButton(
+                    land: selectedLand,
+                    method: _selectedMethod,
+                    enabled: !_submitting,
+                    note: _noteController.text.trim(),
+                    onSaved: (_) => setState(() {
+                      _loggedSuccess = false;
+                      _amountController.clear();
+                      _noteController.clear();
+                      _selectedCaretakerId = null;
+                    }),
+                  ),
+                ],
+              ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,

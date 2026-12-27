@@ -959,6 +959,45 @@ class LandPlot {
   }
 }
 
+/// Unpaid installment amounts for one SPayLater statement, in exact centavos.
+Map<String, double> unpaidBillShares(LandPlot land, MonthlyBill bill, Iterable<PaymentRecord> history) {
+  int cents(double value) => (value * 100).round();
+  if (!land.isSpayLater || bill.isPaid || bill.remainingAmount <= 0 || bill.remainingAmount > land.remainingAmount) {
+    throw StateError('This bill is no longer payable. Refresh the SPayLater Hub.');
+  }
+  final self = land.owners.where((o) => o.isSelf).firstOrNull?.caretakerId;
+  final amounts = <String, int>{};
+  for (final subtotal in bill.ownerSubtotals) {
+    final id = subtotal.caretakerId == 'self' ? self : subtotal.caretakerId;
+    if (id == null) throw StateError('Check the owners on this bill.');
+    amounts[id] = (amounts[id] ?? 0) + cents(subtotal.amount);
+  }
+  // The Hub attributes unitemized charges to the account holder.
+  final carry = cents(bill.billAmount) - amounts.values.fold<int>(0, (sum, v) => sum + v);
+  if (carry > 0 && self != null) amounts[self] = (amounts[self] ?? 0) + carry;
+  for (final payment in history) {
+    if (payment.landId != land.id) continue;
+    final matches = payment.billMonth != null
+        ? payment.billMonth == bill.billMonth
+        : payment.referenceNote == '${bill.monthLabel} Bill';
+    if (!matches) continue;
+    final id = payment.caretakerId;
+    amounts[id] = (amounts[id] ?? 0) - cents(payment.amount);
+  }
+  final shares = <String, double>{};
+  var total = 0;
+  for (final owner in land.owners) {
+    final due = amounts[owner.caretakerId] ?? 0;
+    if (due <= 0 || due > cents(owner.shareAmount) - cents(owner.paidAmount)) continue;
+    shares[owner.caretakerId] = due / 100;
+    total += due;
+  }
+  if (total != cents(bill.remainingAmount)) {
+    throw StateError('The unpaid shares don’t match the bill balance. Check the items and previous payments or record individual payments.');
+  }
+  return shares;
+}
+
 class PaymentRecord {
   const PaymentRecord({
     required this.id,
@@ -971,6 +1010,7 @@ class PaymentRecord {
     required this.amount,
     required this.method,
     required this.referenceNote,
+    this.billMonth,
     required this.xpEarned,
     required this.paidAt,
     required this.dateLabel,
@@ -986,6 +1026,7 @@ class PaymentRecord {
   final double amount;
   final String method;
   final String referenceNote;
+  final String? billMonth;
   final int xpEarned;
   final String paidAt;
   final String dateLabel;
@@ -1001,6 +1042,7 @@ class PaymentRecord {
         'amount': amount,
         'method': method,
         'referenceNote': referenceNote,
+        'billMonth': billMonth,
         'xpEarned': xpEarned,
         'paidAt': paidAt,
         'dateLabel': dateLabel,
@@ -1018,6 +1060,7 @@ class PaymentRecord {
       amount: roundPesos((json['amount'] as num?) ?? 0),
       method: json['method'] as String? ?? 'GCash',
       referenceNote: json['referenceNote'] as String? ?? '',
+      billMonth: json['billMonth'] as String?,
       xpEarned: (json['xpEarned'] as num?)?.toInt() ?? 0,
       paidAt: json['paidAt'] as String? ?? '',
       dateLabel: json['dateLabel'] as String? ?? '',
