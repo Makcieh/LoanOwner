@@ -179,7 +179,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
     final label = _qty > 1 ? '$rawName ×$_qty' : rawName;
     final calc = _calc;
     final selfId = controller.caretakers.where((c) => c.isSelf).firstOrNull?.id;
-    final ownerId = _selectedCaretakerId ?? selfId;
+    final ownerId = _selectedCaretakerId ?? widget.land.soleLoanOwner?.caretakerId ?? selfId;
     final owner = controller.caretakers.where((c) => c.id == ownerId).firstOrNull;
 
     setState(() => _submitting = true);
@@ -237,7 +237,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final self = controller.caretakers.where((c) => c.isSelf).firstOrNull;
-    final activeOwnerId = _selectedCaretakerId ?? self?.id;
+    final activeOwnerId = _selectedCaretakerId ?? widget.land.soleLoanOwner?.caretakerId ?? self?.id;
     final calc = _calc;
     final dueIso = InstallmentCalculator.toIsoDate(_dueDate);
     final stmtIso = InstallmentCalculator.toIsoDate(

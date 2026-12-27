@@ -485,6 +485,66 @@ Dec Unpaid Due Date 15 Jan 2027 ₱5,746.99
       expect(ctrl.findLand(hub.id)!.overdueBillsCount, 0);
     });
 
+    testWidgets('SLoan can belong entirely to another person and be reassigned without changing payments',
+        (tester) async {
+      final ctrl = LoanOwnerController(startAuthenticated: true);
+      final friend = await ctrl.inviteCaretaker('Bea Santos');
+      final self = ctrl.caretakers.firstWhere((c) => c.isSelf);
+      Future<void> tapLabel(String label) async {
+        final target = find.text(label).last;
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await pumpRoute(tester, route: '/create', viewport: mobileSize, controller: ctrl);
+      await tapLabel('SLoan');
+      await tapLabel('₱15,000');
+      await tapLabel('Loan owner');
+      await tapLabel('Bea Santos');
+      await tapLabel('Select owner');
+      await tapLabel('Claim & Plant Land');
+      final land = ctrl.lands.single;
+      expect(land.owners.single.caretakerId, friend.id);
+      expect(land.owners.single.shareAmount, land.totalAmount);
+      await ctrl.logPayment(landId: land.id, amount: 500, method: 'GCash');
+      expect(ctrl.paymentsForLand(land.id).single.caretakerId, friend.id);
+      await pumpRoute(tester, route: '/lands/${land.id}', viewport: mobileSize, controller: ctrl);
+      await tapLabel('Loan owner');
+      await tapLabel('You');
+      await tapLabel('Save owner');
+      expect(ctrl.lands.single.owners.single.caretakerId, self.id);
+      expect(ctrl.lands.single.owners.single.paidAmount, 500);
+      expect(ctrl.paymentsForLand(land.id).single.caretakerId, friend.id);
+    });
+
+    test('A repeat scan preserves each SLoan owner and credits payments from another payer', () async {
+      final ctrl = LoanOwnerController(startAuthenticated: true);
+      final friend = await ctrl.inviteCaretaker('Bea Santos');
+      final self = ctrl.caretakers.firstWhere((c) => c.isSelf);
+      const loan = ScannedLoanSummary(
+        name: 'SLoan', provider: 'sloan', externalLoanId: 'A', totalPayable: 1000,
+        principalAmount: 900, monthlyDue: 100, paidAmount: 100, termMonths: 10,
+        billingDay: 20, nextDueDate: '2027-01-20',
+      );
+      final assigned = loan.copyWith(caretakerId: friend.id);
+      expect(assigned.toApiJson()['caretakerId'], friend.id);
+      expect(loan.toApiJson().containsKey('caretakerId'), isFalse);
+      Future<LandPlot> sync(ScannedLoanSummary item) => ctrl.importScannedBill(
+        provider: 'sloan', billingDay: 20, items: const [], bills: const [], loans: [item],
+      );
+      final land = await sync(assigned);
+      await ctrl.logPayment(landId: land.id, amount: 100, method: 'Cash', caretakerId: self.id);
+      expect(ctrl.lands.single.owners.single.paidAmount, 200);
+      final updated = await sync(loan);
+      expect(updated.owners.single.caretakerId, friend.id);
+      expect(updated.owners.single.paidAmount, 200);
+      expect(ctrl.paymentsForLand(land.id).single.caretakerId, self.id);
+      await ctrl.deletePayment(ctrl.paymentsForLand(land.id).single.id);
+      expect(ctrl.lands.single.owners.single.paidAmount, 100);
+    });
+
     testWidgets('17. SLoan & GLoan Planets, Planet Detail View, and Recommended Screenshot Mockups', (tester) async {
       final ctrl = LoanOwnerController(startAuthenticated: true);
 
@@ -539,6 +599,15 @@ Payment Schedule 0 of 9 paid
       await tester.pumpAndSettle();
 
       expect(find.text('Destination · GLoan Planet'), findsOneWidget);
+      await tester.ensureVisible(find.text('Loan owner'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Loan owner'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add a person'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'Carlo');
+      await tester.tap(find.text('Select owner'));
+      await tester.pumpAndSettle();
       final importLoanBtn = find.text('Import 1 loan');
       await tester.ensureVisible(importLoanBtn);
       await tester.tap(importLoanBtn);
@@ -547,6 +616,8 @@ Payment Schedule 0 of 9 paid
       // Automatically navigated to /planets/gloan!
       expect(find.text('GLoan Planet'), findsOneWidget);
       expect(find.text('GLoan · UQQO1864'), findsOneWidget);
+      expect(ctrl.lands.single.owners.single.name, 'Carlo');
+      expect(find.text('Owner · Carlo'), findsOneWidget);
 
       // Also add 2 SLoan lands and verify BOTH Planets render side-by-side on Web Land Map & /planets/sloan
       await ctrl.createLand(

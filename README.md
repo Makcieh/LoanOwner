@@ -25,6 +25,14 @@ LoanOwner records payments you make elsewhere. Always pay your lender through it
 
 *Previews use sample data and a fallback font. [View Monthly Insights in dark mode](docs/screenshots/insights.png).*
 
+## Track a loan for someone else
+
+If a friend uses your SLoan or GLoan account, choose **Loan owner** when you create the loan or review an import. Select the person or use **Add a person**. Each loan can have a different owner, even when you scan several together.
+
+To correct an existing loan, open it from its planet, tap **Loan owner**, and choose **Save owner**. The full balance and progress move to that person. Repeated imports keep the saved assignment unless you change it. The original payer stays on each payment record. Use **Pay** to choose a different payer when you cover an installment.
+
+For **SPayLater**, you remain the account owner. Assign individual orders to the people who used your account. These choices affect tracking in LoanOwner only and do not change your account with the lender.
+
 ## Import a bill
 
 From **Build** or **Create Land**, choose **Scan / Import Bill**. Select the matching provider and open **Guide** for an example.

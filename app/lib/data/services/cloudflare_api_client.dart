@@ -427,6 +427,15 @@ class CloudflareApiClient {
     _decodeResponse(res);
   }
 
+  Future<void> setLoanOwner(String landId, String caretakerId) async {
+    final res = await _client.post(
+      _uri('/api/lands/$landId/loan-owner'),
+      headers: _headers(withJson: true),
+      body: jsonEncode({'caretakerId': caretakerId}),
+    );
+    _decodeResponse(res);
+  }
+
   Future<void> assignOwnerToLand({
     required String landId,
     required String caretakerId,

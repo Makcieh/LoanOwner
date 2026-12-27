@@ -10,6 +10,7 @@ import '../../core/widgets/add_product_dialog.dart';
 import '../../core/widgets/app_shell.dart';
 import '../../core/widgets/bill_screenshot_import_dialog.dart';
 import '../../core/widgets/floating_land_island.dart';
+import '../../core/widgets/loan_owner_field.dart';
 import '../../core/widgets/monthly_bills_section.dart';
 import '../../core/widgets/tactile_components.dart';
 
@@ -38,9 +39,10 @@ class _LandDetailViewState extends State<LandDetailView> {
   }
 
   void _syncDefaultsForLand(LandPlot land) {
-    if (_initializedForLandId == land.id) return;
-    _initializedForLandId = land.id;
-    _selectedPayerId = land.owners.where((o) => o.isSelf).firstOrNull?.caretakerId;
+    final key = '${land.id}/${land.defaultPayerId}';
+    if (_initializedForLandId == key) return;
+    _initializedForLandId = key;
+    _selectedPayerId = land.defaultPayerId;
     _productOwnerFilter = null;
     _selectedMethod = land.isSpayLater ? 'ShopeePay' : 'GCash';
     if (!land.isDone) {
@@ -1021,7 +1023,29 @@ class _IslandProgressHero extends StatelessWidget {
                 label: Text(planetDisplayName(land.effectivePlanetType)),
               ),
           ]),
-          if (land.owners.any((owner) => !owner.isSelf))
+          if (land.isLoan && land.isOnPlanet) ...[
+            const SizedBox(height: 10),
+            LoanOwnerField(
+              controller: LoanOwnerScope.of(context),
+              editing: true,
+              ownerId: land.soleLoanOwner?.caretakerId,
+              shared: land.owners.length > 1,
+              onSelected: (id) async {
+                try {
+                  await LoanOwnerScope.of(context).setLoanOwner(land.id, id);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Loan owner updated.')));
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      content: Text(e is ApiException ? e.message : 'Unable to update the loan owner.'),
+                    ));
+                  }
+                }
+              },
+            ),
+          ] else if (land.owners.any((owner) => !owner.isSelf))
             Text('Shared with ${land.owners.where((owner) => !owner.isSelf).map((owner) => owner.name).join(', ')}', style: tt.bodySmall),
           FloatingLandIsland(
             structureType: land.structureType,
@@ -1085,7 +1109,7 @@ class _CoOwnerBreakdownCard extends StatelessWidget {
               spacing: 8,
               runSpacing: 4,
               children: [
-                Text('Co-Owner Breakdown', style: tt.titleLarge),
+                Text(land.soleLoanOwner == null ? 'Co-Owner Breakdown' : 'Owner progress', style: tt.titleLarge),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -1138,7 +1162,7 @@ class _CoOwnerBreakdownCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (!owner.isSelf)
+                if (!owner.isSelf && land.owners.length > 1)
                   IconButton(
                     tooltip: 'Remove from land',
                     onPressed: () => onRemoveOwner(owner),

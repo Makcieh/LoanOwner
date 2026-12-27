@@ -438,6 +438,7 @@ class ScannedLoanSummary {
   const ScannedLoanSummary({
     required this.provider,
     required this.name,
+    this.caretakerId,
     this.externalLoanId = '',
     this.lenderName = '',
     this.startDate = '',
@@ -460,6 +461,8 @@ class ScannedLoanSummary {
 
   final String provider; // sloan | gloan
   final String name;
+  // Selected in review only. Omit on repeat scans to keep the saved owners.
+  final String? caretakerId;
   final String externalLoanId;
   final String lenderName;
   final String startDate;
@@ -484,11 +487,13 @@ class ScannedLoanSummary {
 
   ScannedLoanSummary copyWith({
     String? name,
+    String? caretakerId,
     bool? selected,
   }) {
     return ScannedLoanSummary(
       provider: provider,
       name: name ?? this.name,
+      caretakerId: caretakerId ?? this.caretakerId,
       externalLoanId: externalLoanId,
       lenderName: lenderName,
       startDate: startDate,
@@ -513,6 +518,7 @@ class ScannedLoanSummary {
   Map<String, dynamic> toApiJson() => {
         'provider': provider,
         'name': name,
+        'caretakerId': ?caretakerId,
         'externalLoanId': externalLoanId,
         'lenderName': lenderName,
         'startDate': startDate,

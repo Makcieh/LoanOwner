@@ -825,6 +825,18 @@ class LoanOwnerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setLoanOwner(String landId, String caretakerId) async {
+    if (_usingLiveApi) {
+      await _api.setLoanOwner(landId, caretakerId);
+      await refreshAll();
+      return;
+    }
+    _demo.setLoanOwner(landId, caretakerId);
+    _syncFromDemo();
+    _saveDemoIfEnabled();
+    notifyListeners();
+  }
+
   Future<void> assignOwnerToLand(String landId, Caretaker caretaker, double shareAmount) async {
     if (_usingLiveApi) {
       await _api.assignOwnerToLand(

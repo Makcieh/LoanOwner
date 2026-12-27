@@ -384,7 +384,7 @@ class _MonthlyBillDetailSheetState extends State<_MonthlyBillDetailSheet> {
   void initState() {
     super.initState();
     _method = widget.land.isSpayLater ? 'ShopeePay' : 'GCash';
-    _payerId = widget.land.owners.where((o) => o.isSelf).firstOrNull?.caretakerId;
+    _payerId = widget.land.defaultPayerId;
   }
 
   Future<void> _payThisBill(LoanOwnerController controller) async {

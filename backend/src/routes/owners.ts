@@ -242,6 +242,13 @@ ownerRoutes.delete('/:id', async (c) => {
     return c.json({ error: 'Cannot remove your own caretaker profile' }, 400);
   }
 
+  const sole = await c.env.DB.prepare(
+    `SELECT 1 FROM land_owners o JOIN lands l ON l.id = o.land_id
+     WHERE l.user_id = ? AND o.caretaker_id = ?
+       AND (SELECT COUNT(*) FROM land_owners WHERE land_id = l.id) = 1 LIMIT 1`
+  ).bind(userId, caretakerId).first();
+  if (sole) return c.json({ error: 'Assign a new owner to this person’s loan before removing them.' }, 400);
+
   const payCount = await c.env.DB.prepare(
     `SELECT COUNT(*) AS cnt FROM payments WHERE user_id = ? AND caretaker_id = ?`
   )

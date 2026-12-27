@@ -420,6 +420,8 @@ class _PlanetInnerLandCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
+                    if (land.soleLoanOwner != null)
+                      Text('Owner · ${land.soleLoanOwner!.name}', style: tt.bodySmall?.copyWith(color: accent))
                   ],
                 ),
               ),

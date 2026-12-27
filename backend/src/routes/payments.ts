@@ -97,11 +97,14 @@ paymentRoutes.post('/', async (c) => {
 
   const [land, user] = await Promise.all([
     c.env.DB.prepare(
-      `SELECT id, name, total_amount, paid_amount, category, plan_type, monthly_due, term_months, due_date, first_due_date, billing_day
+      `SELECT id, name, total_amount, paid_amount, category, plan_type, monthly_due, term_months, due_date, first_due_date, billing_day,
+              (SELECT MIN(caretaker_id) FROM land_owners WHERE land_id = lands.id
+               AND lands.planet_type IN ('sloan', 'gloan') HAVING COUNT(*) = 1) AS sole_owner
        FROM lands WHERE id = ? AND user_id = ?`
     )
       .bind(landId, userId)
       .first<{
+        sole_owner: string | null;
         id: string;
         name: string;
         total_amount: number;
@@ -136,7 +139,7 @@ paymentRoutes.post('/', async (c) => {
 
   const appliedAmount = roundPesos(Math.min(amount, remaining));
 
-  const caretakerId = parsed.data.caretakerId;
+  const caretakerId = parsed.data.caretakerId ?? land.sole_owner;
   let caretakerInfo: { id: string; name: string; initials: string; is_self: number } | null = null;
 
   if (caretakerId) {
@@ -261,7 +264,7 @@ paymentRoutes.post('/', async (c) => {
 
     c.env.DB.prepare(
       `UPDATE land_owners SET paid_amount = ROUND(paid_amount + ?, 2) WHERE land_id = ? AND caretaker_id = ?`
-    ).bind(appliedAmount, landId, caretakerInfo.id),
+    ).bind(appliedAmount, landId, land.sole_owner ?? caretakerInfo.id),
 
     c.env.DB.prepare(
       `UPDATE users SET xp = ?, lifetime_xp = ?, world_level = ?, streak_days = ?, last_payment_date = ? WHERE id = ?`
@@ -401,11 +404,14 @@ paymentRoutes.delete('/:id', async (c) => {
 
   const [land, user] = await Promise.all([
     c.env.DB.prepare(
-      `SELECT id, total_amount, paid_amount, plan_type, monthly_due, term_months, due_date, first_due_date, billing_day
+      `SELECT id, total_amount, paid_amount, plan_type, monthly_due, term_months, due_date, first_due_date, billing_day,
+              (SELECT MIN(caretaker_id) FROM land_owners WHERE land_id = lands.id
+               AND lands.planet_type IN ('sloan', 'gloan') HAVING COUNT(*) = 1) AS sole_owner
        FROM lands WHERE id = ? AND user_id = ?`
     )
       .bind(payment.land_id, userId)
       .first<{
+        sole_owner: string | null;
         id: string;
         total_amount: number;
         paid_amount: number;
@@ -447,7 +453,7 @@ paymentRoutes.delete('/:id', async (c) => {
       ),
       c.env.DB.prepare(
         `UPDATE land_owners SET paid_amount = ROUND(MAX(0, paid_amount - ?), 2) WHERE land_id = ? AND caretaker_id = ?`
-      ).bind(payment.amount, land.id, payment.caretaker_id)
+      ).bind(payment.amount, land.id, land.sole_owner ?? payment.caretaker_id)
     );
   }
 

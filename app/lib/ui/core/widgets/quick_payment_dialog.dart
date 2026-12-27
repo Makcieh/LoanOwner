@@ -34,7 +34,7 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
   void initState() {
     super.initState();
     _selectedMethod = widget.land.isSpayLater ? 'ShopeePay' : 'GCash';
-    _selectedPayerId = widget.land.owners.where((o) => o.isSelf).firstOrNull?.caretakerId;
+    _selectedPayerId = widget.land.defaultPayerId;
     final defaultAmt = widget.land.nextInstallmentDue;
     _amountController = TextEditingController(
       text: defaultAmt > 0 ? formatPesoInput(defaultAmt) : '',

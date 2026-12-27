@@ -612,6 +612,66 @@ describe('LoanOwner v0.1 Cloudflare Workers + D1 API', () => {
     expect(sloanAddJson.land.owners.find((o) => o.caretakerId === carlo.id)?.shareAmount).toBe(3000);
   }, 15000);
 
+  it('keeps sole loan owners separate from the account holder, payer and SPayLater hub', async () => {
+    const signup = await apiFetch('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ fullName: 'Loan Tester', email: 'loantester@example.com', password: 'password123' }),
+    });
+    const { token } = await signup.json() as { token: string };
+    const post = (path: string, payload: unknown) =>
+      apiFetch(path, { method: 'POST', body: JSON.stringify(payload) }, token);
+    const people = await (await apiFetch('/api/owners', {}, token)).json() as { caretakers: { id: string }[] };
+    const self = people.caretakers[0].id;
+    const { caretaker } = await (await post('/api/owners', { name: 'Bea Santos' })).json() as { caretaker: { id: string } };
+    const bea = caretaker.id;
+    const loan = {
+      provider: 'gloan', name: 'GLoan', externalLoanId: 'sample-001', principalAmount: 900,
+      totalPayable: 1000, paidAmount: 200, monthlyDue: 100, termMonths: 10, nextDueDate: '2027-01-15',
+    };
+    type Plot = { id: string; owners: { caretakerId: string; shareAmount: number; paidAmount: number }[] };
+    const batch = (loans: unknown[]) => post('/api/lands/import-bill', { provider: 'gloan', loans });
+    expect((await batch([loan, { ...loan, caretakerId: 'unknown' }])).status).toBe(404);
+    const imported = await batch([{ ...loan, caretakerId: bea }, { ...loan, externalLoanId: 'sample-002' }]);
+    expect(imported.status).toBe(201);
+    const { lands } = await imported.json() as { lands: Plot[] };
+    expect(lands[0].owners).toMatchObject([{ caretakerId: bea, shareAmount: 1000, paidAmount: 200 }]);
+    expect(lands[1].owners).toMatchObject([{ caretakerId: self }]);
+    const id = lands[0].id;
+    expect((await apiFetch('/api/owners/' + bea, { method: 'DELETE' }, token)).status).toBe(400);
+    expect((await apiFetch('/api/lands/' + id + '/owners/' + bea, { method: 'DELETE' }, token)).status).toBe(400);
+    const synced = await (await batch([{ ...loan, paidAmount: 300 }])).json() as { land: Plot };
+    expect(synced.land.owners).toMatchObject([{ caretakerId: bea, paidAmount: 300 }]);
+    const pay = await post('/api/payments', { landId: id, amount: 100 });
+    expect(pay.status).toBe(201);
+    const { payment } = await pay.json() as { payment: { id: string; caretakerId: string } };
+    expect(payment.caretakerId).toBe(bea);
+    const change = '/api/lands/' + id + '/loan-owner';
+    expect((await post(change, { caretakerId: 'unknown' })).status).toBe(404);
+    expect((await post(change, { caretakerId: self })).status).toBe(200);
+    const after = await (await batch([loan])).json() as { land: Plot };
+    expect(after.land.owners).toMatchObject([{ caretakerId: self, paidAmount: 400 }]);
+    expect((await apiFetch('/api/payments/' + payment.id, { method: 'DELETE' }, token)).status).toBe(200);
+    const refreshed = await (await batch([loan])).json() as { land: Plot };
+    expect(refreshed.land.owners).toMatchObject([{ caretakerId: self, paidAmount: 300 }]);
+
+    const order = { name: 'Shoes', amount: 3000, caretakerId: bea, totalAmount: 3000, monthlyDue: 1000, termMonths: 3 };
+    const itemized = await post('/api/lands', {
+      name: 'SLoan', planetType: 'sloan', planType: 'loan', totalAmount: 3000, dueDate: '2027-01-05',
+      owners: [{ caretakerId: bea, shareAmount: 3000 }], products: [{ ...order, caretakerId: self }],
+    });
+    expect(itemized.status).toBe(201);
+    const itemizedLoan = await itemized.json() as { land: Plot };
+    expect(itemizedLoan.land.owners).toMatchObject([{ caretakerId: bea, shareAmount: 3000 }]);
+    const hub = await post('/api/lands', {
+      name: 'SPayLater Hub', planType: 'spaylater', structureType: 'farm', totalAmount: 3000,
+      termMonths: 3, monthlyDue: 1000, dueDate: '2027-01-05', products: [order],
+    });
+    const { land } = await hub.json() as { land: Plot };
+    expect(land.owners.find((o) => o.caretakerId === self)?.shareAmount).toBe(0);
+    expect(land.owners.find((o) => o.caretakerId === bea)?.shareAmount).toBe(3000);
+    expect((await post('/api/lands/' + land.id + '/loan-owner', { caretakerId: bea })).status).toBe(400);
+  }, 15000);
+
   it('parses SPayLater Bill Details + My Bills text, imports centavo bills & [k/n] items, and pays Overdue bill', async () => {
     const signup = await apiFetch('/api/auth/signup', {
       method: 'POST',

@@ -799,6 +799,33 @@ class DemoWorldStore {
     return plot;
   }
 
+  LandOwnerShare _loanOwner(String caretakerId, double total, double paid) {
+    final ct = caretakers.firstWhere((c) => c.id == caretakerId);
+    return LandOwnerShare(
+      id: _nextId('lo'),
+      caretakerId: ct.id,
+      name: ct.isSelf ? 'You' : ct.name,
+      initials: ct.initials,
+      roleLabel: 'Loan owner',
+      avatarKey: ct.avatarKey,
+      colorTone: ct.colorTone,
+      isSelf: ct.isSelf,
+      shareAmount: total,
+      paidAmount: paid,
+    );
+  }
+
+  void setLoanOwner(String landId, String caretakerId) {
+    final index = lands.indexWhere((l) => l.id == landId && l.isLoan && l.isOnPlanet);
+    if (index < 0) throw StateError('SLoan or GLoan not found.');
+    final land = lands[index];
+    lands = [...lands]..[index] = land.copyWith(
+      category: 'my_lands',
+      owners: [_loanOwner(caretakerId, land.totalAmount, land.paidAmount)],
+    );
+    _recalculateCaretakers();
+  }
+
   LandPlot importScannedBill({
     String? landId,
     String? landName,
@@ -810,28 +837,17 @@ class DemoWorldStore {
     List<ScannedLoanSummary> loans = const [],
   }) {
     if (loans.isNotEmpty) {
+      if (loans.any((loan) => loan.caretakerId != null && !caretakers.any((ct) => ct.id == loan.caretakerId))) {
+        throw StateError('Loan owner not found.');
+      }
       LandPlot? lastImported;
       for (final loan in loans) {
         final planetType = loan.provider;
         final defaultStructure = planetType == 'gloan' ? 'hotel' : 'farm';
-        var existingIdx = (landId != null && loans.length == 1)
-            ? lands.indexWhere((l) => l.id == landId)
-            : -1;
-        if (existingIdx == -1 && loan.externalLoanId.isNotEmpty) {
-          existingIdx = lands.indexWhere(
-            (l) =>
-                l.externalLoanId.isNotEmpty &&
-                l.externalLoanId.toLowerCase() == loan.externalLoanId.toLowerCase(),
-          );
-        }
-        if (existingIdx == -1 && loan.startDate.isNotEmpty) {
-          existingIdx = lands.indexWhere(
-            (l) =>
-                l.effectivePlanetType == planetType &&
-                l.startDate == loan.startDate &&
-                (l.effectivePrincipal - loan.principalAmount).abs() < 1.0,
-          );
-        }
+        final targetId = loans.length == 1 ? landId : null;
+        final match = matchingLoan(lands, loan, targetId: targetId);
+        if (targetId != null && match == null) throw StateError('Matching loan not found.');
+        final existingIdx = match == null ? -1 : lands.indexOf(match);
 
         final sortedBills = loan.bills
             .map(
@@ -888,7 +904,7 @@ class DemoWorldStore {
             dueDate: nextDue,
             products: const [],
             bills: sortedBills,
-            owners: const [],
+            owners: [_loanOwner(loan.caretakerId ?? _selfCaretaker.id, totalPayable, seededPaid)],
           );
         } else {
           final existing = lands[existingIdx];
@@ -912,9 +928,12 @@ class DemoWorldStore {
             dueDate: nextDue,
             dueDateLabel: formatMonthDay(nextDue),
             bills: sortedBills.isNotEmpty ? sortedBills : existing.bills,
-            owners: existing.owners.length == 1
-                ? [existing.owners.first.copyWith(shareAmount: totalPayable, paidAmount: nextPaid)]
-                : existing.owners,
+            category: loan.caretakerId != null ? 'my_lands' : existing.category,
+            owners: loan.caretakerId != null
+                ? [_loanOwner(loan.caretakerId!, totalPayable, nextPaid)]
+                : existing.owners.length == 1
+                    ? [existing.owners.first.copyWith(shareAmount: totalPayable, paidAmount: nextPaid)]
+                    : existing.owners,
           );
           lands = [...lands]..[existingIdx] = updated;
           lastImported = updated;
@@ -1121,6 +1140,9 @@ class DemoWorldStore {
             : 'my_lands';
 
     final updated = existing.copyWith(
+      owners: existing.soleLoanOwner == null
+          ? existing.owners
+          : [existing.soleLoanOwner!.copyWith(shareAmount: nextTotal, paidAmount: nextPaid)],
       name: name?.trim(),
       purpose: purpose?.trim(),
       category: nextCategory,
@@ -1198,7 +1220,7 @@ class DemoWorldStore {
             id: _nextId('prod'),
             name: '${land.name} (Previous balance)',
             amount: land.effectivePrincipal,
-            caretakerId: self.id,
+            caretakerId: land.soleLoanOwner?.caretakerId ?? self.id,
             termMonths: land.termMonths,
             interestRate: land.interestRate,
             processingFeeRate: land.processingFeeRate,
@@ -1436,6 +1458,8 @@ class DemoWorldStore {
       }
     }
 
+    final sole = land.soleLoanOwner;
+    final keepLoanOwner = sole != null && (!sole.isSelf || sole.roleLabel == 'Loan owner');
     final existingByCt = {for (final o in land.owners) o.caretakerId: o};
     final nextOwners = <LandOwnerShare>[];
     final seen = <String>{};
@@ -1478,6 +1502,11 @@ class DemoWorldStore {
       }
     }
 
+    if (keepLoanOwner) {
+      nextOwners
+        ..clear()
+        ..add(sole.copyWith(shareAmount: nextTotal, paidAmount: nextPaid));
+    }
     final nextCategory = land.isSavings
         ? 'savings'
         : nextOwners.length > 1
@@ -1523,12 +1552,12 @@ class DemoWorldStore {
     final appliedAmount = roundPesos(math.min(safeAmount, land.remainingAmount));
     final prevStage = land.stage;
     final payer = caretakers.firstWhere(
-      (c) => c.id == caretakerId,
+      (c) => c.id == (caretakerId ?? land.defaultPayerId),
       orElse: () => _selfCaretaker,
     );
 
     final updatedOwners = land.owners.map((o) {
-      if (o.caretakerId == payer.id) {
+      if (land.soleLoanOwner != null || o.caretakerId == payer.id) {
         return o.copyWith(paidAmount: roundPesos(o.paidAmount + appliedAmount));
       }
       return o;
@@ -1696,7 +1725,7 @@ class DemoWorldStore {
       final land = lands[lIdx];
       final newPaid = roundPesos(math.max(0.0, land.paidAmount - payment.amount));
       final updatedOwners = land.owners.map((o) {
-        if (o.caretakerId == payment.caretakerId) {
+        if (land.soleLoanOwner != null || o.caretakerId == payment.caretakerId) {
           return o.copyWith(paidAmount: roundPesos(math.max(0.0, o.paidAmount - payment.amount)));
         }
         return o;
@@ -1801,6 +1830,9 @@ class DemoWorldStore {
     final ct = caretakers.where((c) => c.id == caretakerId).firstOrNull;
     if (ct == null) return;
     if (ct.isSelf) throw StateError('Cannot remove your own caretaker profile.');
+    if (lands.any((l) => l.owners.length == 1 && l.owners.single.caretakerId == caretakerId)) {
+      throw StateError('Assign a new owner before removing this person.');
+    }
     if (payments.any((p) => p.caretakerId == caretakerId)) {
       throw StateError('Cannot remove a caretaker with logged payments. Delete their payments first.');
     }
@@ -1849,7 +1881,7 @@ class DemoWorldStore {
     if (idx == -1) return;
     final land = lands[idx];
     final target = land.owners.where((o) => o.caretakerId == caretakerId).firstOrNull;
-    if (target == null || target.isSelf) return;
+    if (target == null || target.isSelf || land.owners.length <= 1) return;
     final updatedOwners = land.owners.where((o) => o.caretakerId != caretakerId).toList();
     lands = [...lands]..[idx] = land.copyWith(
         category: land.isSavings

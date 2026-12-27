@@ -59,6 +59,7 @@ const billInputSchema = z.object({
 });
 
 const loanImportSchema = z.object({
+  caretakerId: z.string().trim().min(1).optional(),
   provider: z.enum(['sloan', 'gloan']),
   name: z.string().trim().min(1).max(80),
   externalLoanId: z.string().trim().max(60).default(''),
@@ -456,9 +457,9 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
       .bind(landId)
       .all<StoredLandBillRow>(),
     db
-      .prepare(`SELECT id, caretaker_id, share_amount, paid_amount FROM land_owners WHERE land_id = ?`)
+      .prepare(`SELECT id, caretaker_id, share_amount, paid_amount, role_label FROM land_owners WHERE land_id = ?`)
       .bind(landId)
-      .all<{ id: string; caretaker_id: string; share_amount: number; paid_amount: number }>(),
+      .all<{ id: string; caretaker_id: string; share_amount: number; paid_amount: number; role_label: string }>(),
     getUserCaretakersMap(db, userId),
   ]);
 
@@ -586,6 +587,15 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
   const statements: D1PreparedStatement[] = [];
   const existingByCt = new Map(existingOwnersRes.results.map((o) => [o.caretaker_id, o]));
   const finalOwnerIds = new Set<string>();
+  // Product recipients can differ from the person responsible for the full loan.
+  const sole = existingOwnersRes.results.length === 1 ? existingOwnersRes.results[0] : undefined;
+  const keepLoanOwner = land.plan_type === 'loan' && !!inferPlanetType(land.plan_type, land.name, land.planet_type)
+    && sole && (sole.caretaker_id !== caretakersInfo.self?.id || sole.role_label === 'Loan owner');
+  if (keepLoanOwner) {
+    shareByCaretaker.clear();
+    shareByCaretaker.set(sole.caretaker_id, nextTotal);
+    statements.push(db.prepare('UPDATE land_owners SET paid_amount = ? WHERE land_id = ?').bind(nextPaid, landId));
+  }
 
   for (const [ctId, shareAmount] of shareByCaretaker.entries()) {
     finalOwnerIds.add(ctId);
@@ -609,8 +619,8 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
     }
   }
 
-  // Always retain self caretaker (even with 0 share if all products are for friends)
-  if (caretakersInfo.self && !shareByCaretaker.has(caretakersInfo.self.id)) {
+  // SPayLater always retains the account holder, even when all items are for friends.
+  if (!keepLoanOwner && caretakersInfo.self && !shareByCaretaker.has(caretakersInfo.self.id)) {
     finalOwnerIds.add(caretakersInfo.self.id);
     if (existingByCt.has(caretakersInfo.self.id)) {
       statements.push(
@@ -1297,6 +1307,39 @@ landRoutes.post('/', async (c) => {
   return c.json({ land: created, mergedIntoHub: false }, 201);
 });
 
+// Replace responsibility in the same D1 batch as the loan change. Payment
+// history keeps the original payer, including payments made by the account holder.
+function soleLoanOwner(db: D1Database, landId: string, caretakerId: string) {
+  return [
+    db.prepare('DELETE FROM land_owners WHERE land_id = ?').bind(landId),
+    db.prepare(
+      `INSERT INTO land_owners (id, land_id, caretaker_id, share_amount, paid_amount, role_label)
+       SELECT ?, id, ?, total_amount, paid_amount, 'Loan owner' FROM lands WHERE id = ?`
+    ).bind(crypto.randomUUID(), caretakerId, landId),
+    db.prepare("UPDATE lands SET category = 'my_lands', updated_at = ? WHERE id = ?")
+      .bind(new Date().toISOString(), landId),
+  ];
+}
+
+landRoutes.post('/:id/loan-owner', async (c) => {
+  const userId = c.get('userId');
+  const landId = c.req.param('id');
+  const parsed = z.object({ caretakerId: z.string().trim().min(1) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'Choose a loan owner' }, 400);
+  const [land, people] = await Promise.all([
+    c.env.DB.prepare('SELECT * FROM lands WHERE id = ? AND user_id = ?').bind(landId, userId).first<LandRow>(),
+    getUserCaretakersMap(c.env.DB, userId),
+  ]);
+  if (!land || !people.map.has(parsed.data.caretakerId)) {
+    return c.json({ error: 'Loan or owner not found' }, 404);
+  }
+  if (land.plan_type !== 'loan' || !inferPlanetType(land.plan_type, land.name, land.planet_type)) {
+    return c.json({ error: 'Only SLoan and GLoan support changing the loan owner' }, 400);
+  }
+  await c.env.DB.batch(soleLoanOwner(c.env.DB, landId, parsed.data.caretakerId));
+  return c.json({ updated: true });
+});
+
 landRoutes.post('/import-bill', async (c) => {
   const userId = c.get('userId');
   const body = await c.req.json().catch(() => null);
@@ -1315,6 +1358,9 @@ landRoutes.post('/import-bill', async (c) => {
 
   // Dedicated SLoan / GLoan Planet multi-loan import with duplicate-safe sync & already-paid credit
   if (data.loans.length > 0) {
+    if (data.loans.some((loan) => loan.caretakerId && !caretakersInfo.map.has(loan.caretakerId))) {
+      return c.json({ error: 'Loan owner not found' }, 404);
+    }
     const now = new Date().toISOString();
     const existingRes = await c.env.DB.prepare(`SELECT * FROM lands WHERE user_id = ?`).bind(userId).all<LandRow>();
     const existingLands = existingRes.results;
@@ -1326,20 +1372,23 @@ landRoutes.post('/import-bill', async (c) => {
       const planetType = loan.provider; // 'sloan' | 'gloan'
       const defaultStructure = loan.structureType ?? (planetType === 'gloan' ? 'hotel' : 'farm');
 
-      // Find existing loan land to sync instead of duplicating
+      const candidates = existingLands.filter((l) =>
+        l.plan_type === 'loan' && inferPlanetType(l.plan_type, l.name, l.planet_type) === planetType
+      );
       let matched: LandRow | undefined;
       if (data.landId && data.loans.length === 1) {
-        matched = existingLands.find((l) => l.id === data.landId);
+        matched = candidates.find((l) => l.id === data.landId);
+        if (!matched) return c.json({ error: 'Matching loan not found' }, 404);
       }
       if (!matched && loan.externalLoanId) {
-        matched = existingLands.find(
+        matched = candidates.find(
           (l) => l.external_loan_id && l.external_loan_id.toLowerCase() === loan.externalLoanId.toLowerCase()
         );
       }
       if (!matched && loan.startDate) {
-        matched = existingLands.find(
+        matched = candidates.find(
           (l) =>
-            inferPlanetType(l.plan_type, l.name, l.planet_type) === planetType &&
+            (!l.external_loan_id || !loan.externalLoanId) &&
             l.start_date === loan.startDate &&
             Math.abs(l.principal_amount - loan.principalAmount) < 1
         );
@@ -1400,14 +1449,9 @@ landRoutes.post('/import-bill', async (c) => {
             now
           )
         );
-        if (selfId) {
-          statements.push(
-            c.env.DB.prepare(
-              `INSERT OR IGNORE INTO land_owners (id, land_id, caretaker_id, share_amount, paid_amount, role_label)
-               VALUES (?, ?, ?, ?, ?, 'Primary Caretaker')`
-            ).bind(crypto.randomUUID(), landId, selfId, totalPayable, seededPaid)
-          );
-        }
+        const ownerId = loan.caretakerId ?? selfId;
+        if (!ownerId) return c.json({ error: 'Choose a loan owner' }, 400);
+        statements.push(...soleLoanOwner(c.env.DB, landId, ownerId));
       } else {
         updatedCount++;
         const nextPaid = roundPesos(Math.min(totalPayable, Math.max(matched.paid_amount, seededPaid)));
@@ -1453,12 +1497,14 @@ landRoutes.post('/import-bill', async (c) => {
             userId
           )
         );
-        if (selfId) {
-          statements.push(
-            c.env.DB.prepare(
-              `UPDATE land_owners SET share_amount = ?, paid_amount = MAX(paid_amount, ?) WHERE land_id = ? AND caretaker_id = ?`
-            ).bind(totalPayable, nextPaid, landId, selfId)
-          );
+        if (loan.caretakerId) {
+          statements.push(...soleLoanOwner(c.env.DB, landId, loan.caretakerId));
+        } else {
+          // A repeat scan without an explicit choice keeps the existing assignment or split.
+          statements.push(c.env.DB.prepare(
+            `UPDATE land_owners SET share_amount = ?, paid_amount = ? WHERE land_id = ?
+             AND (SELECT COUNT(*) FROM land_owners WHERE land_id = ?) = 1`
+          ).bind(totalPayable, nextPaid, landId, landId));
         }
         if (sortedBills.length > 0) {
           statements.push(c.env.DB.prepare(`DELETE FROM land_bills WHERE land_id = ?`).bind(landId));
@@ -1883,7 +1929,7 @@ landRoutes.patch('/:id', async (c) => {
     nextPlanType === 'savings' ? 'savings' : ownerCount > 1 ? 'shared' : 'my_lands';
   const nextPlanetType = inferPlanetType(nextPlanType, d.name ?? existing.name, d.planetType ?? existing.planet_type);
 
-  await c.env.DB.prepare(
+  const updateLand = c.env.DB.prepare(
     `UPDATE lands
      SET name = ?, purpose = ?, category = ?, plan_type = ?, planet_type = ?,
          external_loan_id = ?, lender_name = ?, start_date = ?,
@@ -1928,8 +1974,14 @@ landRoutes.patch('/:id', async (c) => {
       now,
       landId,
       userId
-    )
-    .run();
+    );
+  const updates = [updateLand];
+  if (nextPlanetType && nextPlanType === 'loan' && ownerCount === 1) {
+    updates.push(c.env.DB.prepare(
+      'UPDATE land_owners SET share_amount = ?, paid_amount = ? WHERE land_id = ?'
+    ).bind(nextTotal, nextPaid, landId));
+  }
+  await c.env.DB.batch(updates);
 
   const lands = await loadEnrichedLands(c.env.DB, userId);
   return c.json({ land: lands.find((l) => l.id === landId) });
@@ -2013,9 +2065,11 @@ landRoutes.delete('/:id/owners/:caretakerId', async (c) => {
     return c.json({ error: 'Cannot remove primary owner from land' }, 400);
   }
 
-  await c.env.DB.prepare(`DELETE FROM land_owners WHERE land_id = ? AND caretaker_id = ?`)
-    .bind(landId, caretakerId)
-    .run();
+  const removed = await c.env.DB.prepare(
+    `DELETE FROM land_owners WHERE land_id = ? AND caretaker_id = ?
+     AND (SELECT COUNT(*) FROM land_owners WHERE land_id = ?) > 1`
+  ).bind(landId, caretakerId, landId).run();
+  if (!removed.meta.changes) return c.json({ error: 'Choose a replacement before removing the last owner' }, 400);
 
   const remainingRes = await c.env.DB.prepare(`SELECT COUNT(*) AS cnt FROM land_owners WHERE land_id = ?`)
     .bind(landId)

@@ -552,6 +552,21 @@ class PlanetSummary {
   }
 }
 
+LandPlot? matchingLoan(Iterable<LandPlot> lands, ScannedLoanSummary loan, {String? targetId}) {
+  final candidates = lands.where((l) => l.isLoan && l.effectivePlanetType == loan.provider);
+  if (targetId != null) return candidates.where((l) => l.id == targetId).firstOrNull;
+  if (loan.externalLoanId.isNotEmpty) {
+    final match = candidates.where((l) =>
+        l.externalLoanId.toLowerCase() == loan.externalLoanId.toLowerCase()).firstOrNull;
+    if (match != null) return match;
+  }
+  if (loan.startDate.isEmpty) return null;
+  return candidates.where((l) =>
+      (l.externalLoanId.isEmpty || loan.externalLoanId.isEmpty) &&
+      l.startDate == loan.startDate &&
+      (l.effectivePrincipal - loan.principalAmount).abs() < 1).firstOrNull;
+}
+
 class LandPlot {
   const LandPlot({
     required this.id,
@@ -650,6 +665,9 @@ class LandPlot {
   bool get isOnPlanet => effectivePlanetType.isNotEmpty;
   bool get isSLoanPlanet => effectivePlanetType == 'sloan';
   bool get isGLoanPlanet => effectivePlanetType == 'gloan';
+  LandOwnerShare? get soleLoanOwner => isLoan && isOnPlanet && owners.length == 1 ? owners.single : null;
+  String? get defaultPayerId => soleLoanOwner?.caretakerId ??
+      owners.where((o) => o.isSelf).firstOrNull?.caretakerId ?? owners.firstOrNull?.caretakerId;
   bool get isDone => progressPercent >= 100 || remainingAmount <= 0.009;
   bool get hasMonthlyBills => bills.isNotEmpty;
 

@@ -60,7 +60,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
         (_selectedLandId != null ? controller.findLand(_selectedLandId!) : null) ??
         (lands.isNotEmpty ? lands.first : null);
     final selectedPayerId =
-        _selectedCaretakerId ?? (controller.caretakers.isNotEmpty ? controller.caretakers.first.id : null);
+        _selectedCaretakerId ?? selectedLand?.defaultPayerId ?? controller.caretakers.firstOrNull?.id;
 
     if (selectedLand == null) {
       return Column(
@@ -427,6 +427,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                       child: OrchardCard(
                         onTap: () {
                           setState(() {
+                            if (_selectedLandId != land.id) _selectedCaretakerId = null;
                             _selectedLandId = land.id;
                             _loggedSuccess = false;
                             _selectedMethod = land.isSpayLater ? 'ShopeePay' : _selectedMethod;
@@ -465,6 +466,8 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
+                                  if (land.soleLoanOwner != null)
+                                    Text('Owner · ${land.soleLoanOwner!.name}', style: tt.bodySmall),
                                   Text(
                                     land.isSavings
                                         ? '${formatPeso(land.remainingAmount)} goal · ${land.progressPercent}%'

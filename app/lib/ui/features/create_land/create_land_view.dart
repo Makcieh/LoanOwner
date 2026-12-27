@@ -9,6 +9,7 @@ import '../../core/utils/formatters.dart';
 import '../../core/widgets/app_shell.dart';
 import '../../core/widgets/bill_screenshot_import_dialog.dart';
 import '../../core/widgets/floating_land_island.dart';
+import '../../core/widgets/loan_owner_field.dart';
 import '../../core/widgets/tactile_components.dart';
 
 class CreateLandView extends StatefulWidget {
@@ -56,6 +57,8 @@ class _CreateLandViewState extends State<CreateLandView> {
 
   final List<LandProduct> _products = [];
   final Map<String, double> _ownerShares = {};
+  String? _loanOwnerId;
+  bool _splitLoan = false;
   bool _initializedOwners = false;
   bool _submitting = false;
   bool _plantedSuccess = false;
@@ -178,6 +181,21 @@ class _CreateLandViewState extends State<CreateLandView> {
     };
   }
 
+  String get _planetType => _planType == 'loan'
+      ? inferPlanetType('loan', _effectiveLandName, switch (_selectedPreset) {
+          'SLoan' => 'sloan',
+          'GLoan' => 'gloan',
+          _ => null,
+        })
+      : '';
+
+  Map<String, double> _effectiveShares(LoanOwnerController controller) {
+    if (_planetType.isEmpty || _splitLoan) return _ownerShares;
+    final owner = controller.caretakers.where((c) => c.id == _loanOwnerId).firstOrNull ??
+        controller.caretakers.where((c) => c.isSelf).firstOrNull;
+    return owner == null ? {} : {owner.id: _calc.totalPayable};
+  }
+
   String get _firstDueIso => InstallmentCalculator.toIsoDate(_firstDueDate);
 
   String get _statementDateIso => InstallmentCalculator.toIsoDate(
@@ -247,6 +265,8 @@ class _CreateLandViewState extends State<CreateLandView> {
     if (_planType == nextType) return;
     setState(() {
       _planType = nextType;
+      _loanOwnerId = null;
+      _splitLoan = false;
       _selectedPreset = '';
       _useCustomTerm = false;
       _monthlyOverride = false;
@@ -315,6 +335,10 @@ class _CreateLandViewState extends State<CreateLandView> {
   }
 
   void _applyPresetValues(String preset) {
+      if (_selectedPreset != preset) {
+        _loanOwnerId = null;
+        _splitLoan = false;
+      }
       _selectedPreset = preset;
       _monthlyOverride = false;
       _useCustomTerm = false;
@@ -530,20 +554,21 @@ class _CreateLandViewState extends State<CreateLandView> {
     setState(() => _submitting = true);
 
     try {
+      final shares = _effectiveShares(controller);
       final selectedOwners = <LandOwnerShare>[];
       for (final ct in controller.caretakers) {
-        if (_ownerShares.containsKey(ct.id)) {
+        if (shares.containsKey(ct.id)) {
           selectedOwners.add(
             LandOwnerShare(
               id: 'new_${ct.id}',
               caretakerId: ct.id,
               name: ct.isSelf ? 'You' : ct.name,
               initials: ct.initials,
-              roleLabel: ct.roleTitle,
+              roleLabel: _planetType.isNotEmpty && !_splitLoan ? 'Loan owner' : ct.roleTitle,
               avatarKey: ct.avatarKey,
               colorTone: ct.colorTone,
               isSelf: ct.isSelf,
-              shareAmount: _ownerShares[ct.id] ?? 0,
+              shareAmount: shares[ct.id] ?? 0,
               paidAmount: 0,
             ),
           );
@@ -624,17 +649,7 @@ class _CreateLandViewState extends State<CreateLandView> {
         );
       }
 
-      final resolvedPlanetType = _planType == 'loan'
-          ? inferPlanetType(
-              'loan',
-              _effectiveLandName,
-              _selectedPreset == 'SLoan'
-                  ? 'sloan'
-                  : _selectedPreset == 'GLoan'
-                      ? 'gloan'
-                      : widget.initialPlanet,
-            )
-          : '';
+      final resolvedPlanetType = _planetType;
       final createdOrMerged = await controller.createLand(
         name: _effectiveLandName,
         purpose: _purposeController.text.trim().isEmpty
@@ -755,8 +770,9 @@ class _CreateLandViewState extends State<CreateLandView> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final calc = _calc;
+    final shares = _effectiveShares(controller);
     final activeOwners = controller.caretakers
-        .where((c) => _ownerShares.containsKey(c.id))
+        .where((c) => shares.containsKey(c.id))
         .map(
           (c) => LandOwnerShare(
             id: c.id,
@@ -767,7 +783,7 @@ class _CreateLandViewState extends State<CreateLandView> {
             avatarKey: c.avatarKey,
             colorTone: c.colorTone,
             isSelf: c.isSelf,
-            shareAmount: _ownerShares[c.id] ?? 0,
+            shareAmount: shares[c.id] ?? 0,
             paidAmount: 0,
           ),
         )
@@ -1298,19 +1314,36 @@ class _CreateLandViewState extends State<CreateLandView> {
 
         const SizedBox(height: 16),
 
-        // Step 3: Add the People
+        if (_planetType.isNotEmpty)
+          OrchardCard(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const _StepBadgeHeader(step: '3', title: 'Who owns this loan?', trailing: ''),
+              const SizedBox(height: 12),
+              if (!_splitLoan)
+                LoanOwnerField(
+                  controller: controller,
+                  ownerId: _effectiveShares(controller).keys.firstOrNull,
+                  onSelected: (id) => setState(() => _loanOwnerId = id),
+                ),
+              TextButton.icon(
+                onPressed: () => setState(() => _splitLoan = !_splitLoan),
+                icon: Icon(_splitLoan ? Icons.person_outline : Icons.group_outlined),
+                label: Text(_splitLoan ? 'Choose one owner' : 'Split between people'),
+              ),
+            ]),
+          ),
+        if (_planetType.isNotEmpty && _splitLoan) const SizedBox(height: 12),
+        if (_planetType.isEmpty || _splitLoan)
         OrchardCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  const Expanded(
-                    child: _StepBadgeHeader(
-                      step: '3',
-                      title: 'Add the People',
-                      trailing: '',
-                    ),
+                  Expanded(
+                    child: _planetType.isEmpty
+                        ? const _StepBadgeHeader(step: '3', title: 'Add the People', trailing: '')
+                        : Text('Shares', style: tt.titleMedium),
                   ),
                   OutlinedButton(
                     onPressed: _splitEvenly,

@@ -8,6 +8,7 @@ import '../../../data/services/cloudflare_api_client.dart';
 import '../../../domain/models/models.dart';
 import '../theme/loanowner_theme.dart';
 import '../utils/formatters.dart';
+import 'loan_owner_field.dart';
 import 'recommended_screenshot_examples.dart';
 
 /// Opens the guided Screenshot & Bill Text Importer for SPayLater, SLoan, and GLoan.
@@ -803,6 +804,12 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
           for (var i = 0; i < _reviewLoans.length; i++)
             _LoanReviewCard(
               loan: _reviewLoans[i],
+              controller: controller,
+              existing: matchingLoan(controller.lands, _reviewLoans[i],
+                  targetId: _reviewLoans.length == 1 ? widget.targetLand?.id : null),
+              onOwner: (id) => setState(() {
+                _reviewLoans[i] = _reviewLoans[i].copyWith(caretakerId: id);
+              }),
               onSelected: (value) => setState(() {
                 _reviewLoans[i] = _reviewLoans[i].copyWith(selected: value);
               }),
@@ -1117,7 +1124,14 @@ class _ScanStatus extends StatelessWidget {
 }
 
 class _LoanReviewCard extends StatelessWidget {
-  const _LoanReviewCard({required this.loan, required this.onSelected});
+  const _LoanReviewCard({
+    required this.loan, required this.onSelected, required this.controller,
+    required this.existing, required this.onOwner,
+  });
+
+  final LoanOwnerController controller;
+  final LandPlot? existing;
+  final ValueChanged<String> onOwner;
 
   final ScannedLoanSummary loan;
   final ValueChanged<bool> onSelected;
@@ -1159,6 +1173,14 @@ class _LoanReviewCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                LoanOwnerField(
+                  controller: controller,
+                  enabled: loan.selected,
+                  shared: loan.caretakerId == null && (existing?.owners.length ?? 0) > 1,
+                  ownerId: loan.caretakerId ?? existing?.soleLoanOwner?.caretakerId ??
+                      controller.caretakers.where((c) => c.isSelf).firstOrNull?.id,
+                  onSelected: onOwner,
+                ),
                 const Divider(height: 16),
                 Text(
                   paidOff ? 'Paid in full' : 'Due ${formatMonthDayYear(loan.nextDueDate)}',
