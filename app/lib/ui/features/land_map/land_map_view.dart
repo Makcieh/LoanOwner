@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../../data/repositories/loanowner_controller.dart';
@@ -11,6 +13,7 @@ import '../../core/widgets/bill_screenshot_import_dialog.dart';
 import '../../core/widgets/floating_land_island.dart';
 import '../../core/widgets/quick_payment_dialog.dart';
 import '../../core/widgets/tactile_components.dart';
+import 'map_due_date.dart';
 
 class LandMapView extends StatefulWidget {
   const LandMapView({super.key});
@@ -20,6 +23,36 @@ class LandMapView extends StatefulWidget {
 }
 
 class _LandMapViewState extends State<LandMapView> {
+  Timer? _midnight;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _refreshDates);
+    _scheduleMidnight();
+  }
+
+  void _scheduleMidnight() {
+    _midnight?.cancel();
+    final now = DateTime.now();
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(tomorrow.difference(now), _refreshDates);
+  }
+
+  void _refreshDates() {
+    if (!mounted) return;
+    setState(() {});
+    _scheduleMidnight();
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _midnight?.cancel();
+    super.dispose();
+  }
+
   int _worldTabIndex = 0; // 0=All, 1=Planets, 2=PayLater, 3=Shared, 4=Savings
   String _structureFilter = 'all';
   String _previewStructure = 'farm';
@@ -419,6 +452,8 @@ class _MobileHeroSummaryCard extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final due = summary.nextMilestoneDue;
+    final date = MapDueDate.fromIso(due?.dueDate);
+    final accent = date?.accent(cs) ?? cs.primary;
     return OrchardCard(
       padding: EdgeInsets.zero,
       child: Column(
@@ -465,13 +500,15 @@ class _MobileHeroSummaryCard extends StatelessWidget {
             ),
           ),
           Material(
-            color: cs.surfaceContainerLow,
+            color: date == null ? cs.surfaceContainerLow : accent.withValues(alpha: .10),
             child: ListTile(
               onTap: () => context.go('/calendar'),
-              leading: Icon(Icons.calendar_month_outlined, color: cs.primary),
+              leading: Icon(date?.icon ?? Icons.calendar_month_outlined, color: accent),
               title: Text(
-                due == null ? 'No upcoming payments' : 'Next due · ${due.dueDateLabel}',
-                style: tt.titleSmall,
+                date == null
+                    ? (due == null ? 'No upcoming payments' : 'Check due date')
+                    : '${date.label} · ${date.formatted}',
+                style: tt.titleMedium?.copyWith(color: accent, fontWeight: FontWeight.w800),
               ),
               subtitle: Text(
                 due == null ? 'View calendar' : '${due.landName} · ${formatPeso(due.amountDue)}',
@@ -495,6 +532,7 @@ class _WebMetricsRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final nextDue = summary.nextMilestoneDue;
+    final date = MapDueDate.fromIso(nextDue?.dueDate);
 
     return Row(
       children: [
@@ -523,10 +561,11 @@ class _WebMetricsRow extends StatelessWidget {
         const SizedBox(width: 16),
         Expanded(
           child: MetricSummaryCard(
-            icon: Icons.calendar_month_outlined,
-            label: 'Next Milestone Due',
-            value: nextDue?.dueDateLabel ?? 'All Paid',
-            valueColor: cs.primary,
+            icon: date?.icon ?? Icons.calendar_month_outlined,
+            label: date?.label ?? 'Next due',
+            value: date?.formatted ?? (nextDue == null ? 'All Paid' : 'Check date'),
+            valueColor: date?.accent(cs) ?? (nextDue == null ? cs.secondary : cs.onSurface),
+            highlighted: date != null,
             subtitle: nextDue == null
                 ? 'No pending installments'
                 : '${nextDue.landName} · ${formatPeso(nextDue.amountDue)} due',
@@ -597,10 +636,13 @@ class _PlanetBannerCard extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           '${planet.activeLoansCount} active'
-          '${planet.paidOffLoansCount > 0 ? ' · ${planet.paidOffLoansCount} paid off' : ''}'
-          '${planet.nextDueDateLabel != null ? ' · Next due ${planet.nextDueDateLabel}' : ''}',
+          '${planet.paidOffLoansCount > 0 ? ' · ${planet.paidOffLoansCount} paid off' : ''}',
           style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
         ),
+        if (MapDueDate.fromIso(planet.nextDueDate) case final date?) ...[
+          const SizedBox(height: 10),
+          MapDueBanner(date),
+        ],
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.all(12),
@@ -612,8 +654,11 @@ class _PlanetBannerCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 2,
                 children: [
                   Text('Planet balance', style: tt.bodySmall),
                   Text(
@@ -768,7 +813,7 @@ class _PayLaterHubBannerCard extends StatelessWidget {
                   Text(land.name, style: isWide ? tt.headlineMedium : tt.headlineSmall),
                   const SizedBox(height: 2),
                   Text(
-                    '$ordersCount ${ordersCount == 1 ? 'order' : 'orders'} · ${land.owners.length} ${land.owners.length == 1 ? 'person' : 'people'} · Due ${formatOrdinalDay(land.billingDay)}',
+                    '$ordersCount ${ordersCount == 1 ? 'order' : 'orders'} · ${land.owners.length} ${land.owners.length == 1 ? 'person' : 'people'}',
                     style: tt.bodySmall,
                   ),
                 ],
@@ -779,6 +824,10 @@ class _PayLaterHubBannerCard extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         headerChips,
+        if (MapDueDate.fromIso(land.isDone ? null : land.dueDate) case final date?) ...[
+          const SizedBox(height: 10),
+          MapDueBanner(date),
+        ],
         const SizedBox(height: 14),
         Container(
           padding: const EdgeInsets.all(14),
@@ -826,9 +875,11 @@ class _PayLaterHubBannerCard extends StatelessWidget {
                   runSpacing: 4,
                   children: [
                     Text(
-                      land.monthlyDue > 0
-                          ? '${formatPeso(land.monthlyDue)}/mo · up to ${termLabel(land.termMonths, isSpayLater: land.isSpayLater)}'
-                          : 'Due ${land.dueDateLabel}',
+                      land.isDone
+                          ? 'Paid in full'
+                          : land.monthlyDue > 0
+                              ? '${formatPeso(land.monthlyDue)}/mo · up to ${termLabel(land.termMonths, isSpayLater: land.isSpayLater)}'
+                              : '${formatPeso(land.nextInstallmentDue)} due',
                       style: LoanOwnerTheme.monoSm(context, color: cs.primary),
                     ),
                     if (stmtDate != null && !land.isDone)
@@ -990,10 +1041,12 @@ class _LandPlotCard extends StatelessWidget {
             children: [
               StageBadge(stage: land.stage, label: land.stageLabel, compact: true),
               PlanTypeBadge(planType: land.planType, isZeroInterest: land.isZeroInterest, compact: true),
-              if (land.overdueBillsCount > 0)
-                Text('Overdue', style: tt.labelMedium?.copyWith(color: cs.error)),
             ],
           ),
+          if (MapDueDate.fromIso(land.isDone || land.isSavings ? null : land.dueDate) case final date?) ...[
+            const SizedBox(height: 10),
+            MapDueBanner(date),
+          ],
           const SizedBox(height: 12),
           DecoratedBox(
             decoration: BoxDecoration(
@@ -1040,8 +1093,8 @@ class _LandPlotCard extends StatelessWidget {
                         land.isSavings
                             ? land.isFlexibleSavings ? 'Save anytime' : '${formatPeso(land.monthlyDue)}/mo target'
                             : land.termMonths > 1 && land.monthlyDue > 0
-                                ? '${formatPeso(land.monthlyDue)}/mo · ${land.computedPaidInstallments}/${land.termMonths} paid · ${land.dueDateLabel}'
-                                : 'Due ${land.dueDateLabel}',
+                                ? '${formatPeso(land.monthlyDue)}/mo · ${land.computedPaidInstallments}/${land.termMonths} paid'
+                                : '${formatPeso(land.nextInstallmentDue)} due',
                         style: tt.bodySmall,
                       ),
                     ],

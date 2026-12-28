@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:loanowner/app.dart';
+import 'package:loanowner/ui/features/land_map/map_due_date.dart';
 import 'package:loanowner/data/repositories/loanowner_controller.dart';
 import 'package:loanowner/domain/models/models.dart';
 import 'package:loanowner/ui/core/widgets/apk_download_qr.dart';
@@ -102,6 +103,61 @@ void main() {
       await tester.tap(find.text('Confirm Payment'));
       await tester.pumpAndSettle();
       expect(populated.lands.first.paidAmount, greaterThan(4000));
+    });
+
+    test('Map dates count calendar days across years and reject invalid dates', () {
+      final now = DateTime(2026, 12, 31, 23, 59);
+      MapDueDate? due(String date) => MapDueDate.fromIso(date, now: now);
+      expect(due('2026-12-28')?.label, '3 days overdue');
+      expect(due('2026-12-30')?.label, '1 day overdue');
+      expect(due('2026-12-31')?.label, 'Due today');
+      expect(due('2027-01-01')?.label, 'Due tomorrow');
+      expect(due('2027-01-01')?.formatted, 'Jan 1, 2027');
+      expect(due('2027-01-03')?.label, 'Due in 3 days');
+      expect(due('2027-01-08')?.label, 'Next due');
+      expect(due('2027-02-29'), isNull);
+      expect(due(''), isNull);
+    });
+
+    testWidgets('Map highlights active dates on mobile and desktop and clears them after payment', (tester) async {
+      final ctrl = LoanOwnerController(startAuthenticated: true);
+      final today = DateTime.now();
+      String day(int offset) => InstallmentCalculator.toIsoDate(DateTime(today.year, today.month, today.day + offset));
+      Future<LandPlot> create(String name, int offset, {String type = 'loan', String planet = ''}) =>
+          ctrl.createLand(
+            name: name, purpose: 'Test', category: type == 'savings' ? 'savings' : 'my_lands',
+            planType: type, planetType: planet, structureType: 'farm', totalAmount: 1000,
+            lenderName: type == 'spaylater' ? 'TikTok' : '', monthlyDue: type == 'savings' ? 0 : 1000,
+            dueDate: day(offset), products: const [], owners: const [],
+          );
+
+      final past = await create('Laptop', -2);
+      final hub = await create('TikTok', 0, type: 'spaylater');
+      final first = await create('GLoan phone', 1, planet: 'gloan');
+      await create('GLoan desk', 3, planet: 'gloan');
+      await create('Rainy day', -5, type: 'savings');
+
+      await pumpRoute(tester, route: '/', viewport: mobileSize, controller: ctrl);
+      expect(find.byType(MapDueBanner), findsNWidgets(3));
+      expect(find.text('2 days overdue · ${MapDueDate.fromIso(day(-2))!.formatted}'), findsOneWidget);
+      expect(find.text('Due today'), findsOneWidget);
+      expect(find.text('Due tomorrow'), findsOneWidget);
+      expect(find.text('Due in 3 days'), findsNothing);
+      expect(find.textContaining('5 days overdue'), findsNothing);
+      await pumpRoute(tester, route: '/', viewport: const Size(320, 640), controller: ctrl);
+      expect(find.byType(MapDueBanner), findsNWidgets(3));
+
+      ctrl.toggleThemeMode();
+      await pumpRoute(tester, route: '/', viewport: webSize, controller: ctrl);
+      expect(find.text('2 days overdue'), findsNWidgets(2));
+      for (final land in [past, hub, first]) {
+        await ctrl.logPayment(landId: land.id, amount: 1000, method: 'Cash', referenceNote: '');
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(MapDueBanner), findsOneWidget);
+      expect(find.text('Due in 3 days'), findsNWidgets(2));
+      expect(find.text('Due today'), findsNothing);
+      expect(find.textContaining('overdue'), findsNothing);
     });
 
     testWidgets('4. Create Land (Mobile & Web) plants Loan, SPayLater, and Savings cleanly', (tester) async {

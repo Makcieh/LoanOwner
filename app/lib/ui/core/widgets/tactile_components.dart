@@ -408,9 +408,11 @@ class MetricSummaryCard extends StatelessWidget {
     required this.subtitle,
     this.icon,
     this.valueColor,
+    this.highlighted = false,
     this.onTap,
   });
 
+  final bool highlighted;
   final String label;
   final String value;
   final String subtitle;
@@ -428,6 +430,10 @@ class MetricSummaryCard extends StatelessWidget {
         final compact = constraints.maxWidth < 220;
         return OrchardCard(
           onTap: onTap,
+          backgroundColor: highlighted
+              ? Color.alphaBlend(accent.withValues(alpha: .10), cs.surfaceContainerLowest)
+              : null,
+          borderColor: highlighted ? accent.withValues(alpha: .32) : null,
           padding: EdgeInsets.all(compact ? 13 : 18),
           borderRadius: LoanOwnerRadius.lg,
           child: Column(
@@ -440,7 +446,7 @@ class MetricSummaryCard extends StatelessWidget {
                     const SizedBox(width: 8),
                   ],
                   Expanded(
-                    child: Text(label, style: tt.labelLarge?.copyWith(color: cs.onSurfaceVariant)),
+                    child: Text(label, style: tt.labelLarge?.copyWith(color: highlighted ? accent : cs.onSurfaceVariant)),
                   ),
                   if (onTap != null) Icon(Icons.arrow_forward_rounded, size: 16, color: cs.onSurfaceVariant),
                 ],

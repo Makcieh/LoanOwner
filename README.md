@@ -10,6 +10,10 @@ Track loans, installments, and savings in Philippine pesos. Each goal gets a pix
 
 ![Desktop land map showing the remaining balance, next installment, and two growing plots](docs/screenshots/desktop.png)
 
+## What’s new in v0.9.1
+
+The Land Map highlights the next payment date in the overview and on each active loan, loan planet, and PayLater hub. Blue marks an upcoming payment, amber means it’s due within three days, and red marks an overdue payment. Labels such as **Due tomorrow** and **2 days overdue** appear beside the full date. Tap the overview date to open the Payoff Calendar. Paid plans and savings goals don’t show payment reminders.
+
 ## Your first land
 
 1. **Create an account** with your name, email, and password. Your map starts empty.
