@@ -515,7 +515,8 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
   }
 
   const billingDay = land.billing_day >= 1 && land.billing_day <= 31 ? land.billing_day : parseBillingDay(earliestDue);
-  const projectedBills = buildMonthlyBills({
+  const isSavings = land.plan_type === 'savings';
+  const projectedBills = isSavings ? [] : buildMonthlyBills({
     planType: land.plan_type || 'loan',
     billingDay,
     defaultDueDate: earliestDue,
@@ -555,13 +556,14 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
   const nextPaid = roundPesos(Math.min(nextTotal, Math.max(land.paid_amount, billsPaidSum)));
   const nextZeroInterest = products.length > 0 ? (allZeroInterest ? 1 : 0) : land.is_zero_interest;
   const nextUnpaidBill = projectedBills.find((b) => b.status !== 'paid');
-  const nextMonthly = roundPesos(
+  // A goal's deposit preference is independent of its item prices.
+  const nextMonthly = isSavings ? land.monthly_due : roundPesos(
     nextUnpaidBill && nextUnpaidBill.remainingAmount > 0
       ? Math.min(nextTotal, nextUnpaidBill.remainingAmount)
       : Math.min(nextTotal, Math.max(0.01, monthlySum || land.monthly_due || nextTotal))
   );
-  const effectiveTerm = Math.max(maxTerm, projectedBills.length || 1);
-  const nextDue = resolveNextUnpaidDueDate({
+  const effectiveTerm = isSavings ? land.term_months : Math.max(maxTerm, projectedBills.length || 1);
+  const nextDue = isSavings ? land.due_date : resolveNextUnpaidDueDate({
     planType: land.plan_type || 'loan',
     totalAmount: nextTotal,
     paidAmount: nextPaid,
@@ -688,7 +690,7 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
         shippingSum,
         voucherSum,
         nextDue,
-        earliestDue,
+        isSavings ? land.due_date : earliestDue,
         new Date().toISOString(),
         landId,
         userId
@@ -886,7 +888,8 @@ export async function loadEnrichedLands(db: D1Database, userId: string) {
       monthlyDueOverride: land.monthly_due_override === 1,
       dueDate: land.due_date,
       firstDueDate,
-      dueDateLabel: isSavings && stageInfo.percent >= 100 ? 'Goal' : formatShortDate(land.due_date),
+      dueDateLabel: isSavings && stageInfo.percent >= 100 ? 'Goal'
+        : isSavings && land.monthly_due === 0 ? 'Anytime' : formatShortDate(land.due_date),
       statementDate: planType === 'spaylater' ? subtractDaysIso(land.due_date, SPAYLATER_STATEMENT_OFFSET_DAYS) : null,
       stage: stageInfo.stage,
       stageLabel: stageInfo.label,
@@ -929,7 +932,7 @@ landRoutes.get('/', async (c) => {
       activeLoanCount: activeLoanLands.length,
       savingsTotal,
       savingsGoal,
-      savingsPercent: savingsGoal > 0 ? Math.round((savingsTotal / savingsGoal) * 100) : 0,
+      savingsPercent: savingsGoal > 0 ? computeStageInfo(savingsTotal, savingsGoal).percent : 0,
       overallPayoffPercent,
       totalLands: lands.length,
       nextMilestoneDue: nextDue
@@ -1031,10 +1034,10 @@ landRoutes.post('/', async (c) => {
   const termMonths =
     data.termMonths ??
     (data.monthlyDue && data.monthlyDue > 0 ? Math.max(1, Math.min(120, Math.ceil(data.totalAmount / data.monthlyDue))) : 1);
-  const monthlyDue =
-    data.monthlyDue !== undefined && data.monthlyDue > 0
-      ? data.monthlyDue
-      : Math.min(data.totalAmount, Math.max(1, Math.ceil(data.totalAmount / termMonths)));
+  // Zero is an explicit flexible savings goal. Loans still infer their installment.
+  const monthlyDue = planType === 'savings'
+    ? data.monthlyDue ?? 0
+    : data.monthlyDue || Math.min(data.totalAmount, Math.max(1, Math.ceil(data.totalAmount / termMonths)));
   const principalAmount =
     data.principalAmount !== undefined && data.principalAmount > 0 ? data.principalAmount : data.totalAmount;
   const defaultDue = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -1898,13 +1901,17 @@ landRoutes.patch('/:id', async (c) => {
   const nextPlanType = d.planType ?? existing.plan_type ?? 'loan';
   const nextStructure = nextPlanType === 'spaylater' ? 'spaylater' : (d.structureType ?? existing.structure_type);
   const nextTotal = d.totalAmount ?? existing.total_amount;
-  const nextPrincipal = d.principalAmount ?? (existing.principal_amount || existing.total_amount);
+  if (nextPlanType === 'savings' && nextTotal < existing.paid_amount) {
+    return c.json({ error: 'The goal cannot be less than the amount already saved.' }, 400);
+  }
+  const nextPrincipal = nextPlanType === 'savings' ? nextTotal : d.principalAmount ?? (existing.principal_amount || existing.total_amount);
   const nextTerm = d.termMonths ?? (existing.term_months || 1);
   const nextMonthly =
     d.monthlyDue !== undefined ? d.monthlyDue : existing.monthly_due;
   const nextDueInput = d.dueDate ? d.dueDate.slice(0, 10) : existing.due_date;
   const nextFirstDue =
-    d.dueDate && existing.paid_amount === 0 ? nextDueInput : existing.first_due_date || nextDueInput;
+    nextPlanType === 'savings' || (d.dueDate && existing.paid_amount === 0)
+      ? nextDueInput : existing.first_due_date || nextDueInput;
   const nextBillingDay =
     d.billingDay ?? (d.dueDate ? parseBillingDay(nextDueInput) : existing.billing_day || parseBillingDay(nextFirstDue));
   const nextPaid = Math.min(existing.paid_amount, nextTotal);
@@ -1976,7 +1983,7 @@ landRoutes.patch('/:id', async (c) => {
       userId
     );
   const updates = [updateLand];
-  if (nextPlanetType && nextPlanType === 'loan' && ownerCount === 1) {
+  if ((nextPlanType === 'savings' || (nextPlanetType && nextPlanType === 'loan')) && ownerCount === 1) {
     updates.push(c.env.DB.prepare(
       'UPDATE land_owners SET share_amount = ?, paid_amount = ? WHERE land_id = ?'
     ).bind(nextTotal, nextPaid, landId));

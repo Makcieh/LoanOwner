@@ -853,6 +853,7 @@ class InstallmentCalculator {
     required int billingDay,
     DateTime? today,
   }) {
+    if (planType == 'savings') return const [];
     final safeTerm = termMonths.clamp(1, 120);
     final safeTotal = _r2(math.max(0.0, totalAmount));
     final perMonth = monthlyDue > 0
@@ -1085,6 +1086,7 @@ class InstallmentCalculator {
     required int billingDay,
     List<MonthlyBill>? bills,
   }) {
+    if (planType == 'savings') return firstDueDate;
     if (bills != null && bills.isNotEmpty) {
       for (final b in bills) {
         if (!b.isPaid) return b.dueDate;

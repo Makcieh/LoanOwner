@@ -1036,9 +1036,11 @@ class _LandPlotCard extends StatelessWidget {
                     children: [
                       Text('${formatPeso(land.remainingAmount)} left', style: tt.titleSmall),
                       Text(
-                        land.termMonths > 1 && land.monthlyDue > 0
-                            ? '${formatPeso(land.monthlyDue)}/mo · ${land.computedPaidInstallments}/${land.termMonths} paid · ${land.dueDateLabel}'
-                            : 'Due ${land.dueDateLabel}',
+                        land.isSavings
+                            ? land.isFlexibleSavings ? 'Save anytime' : '${formatPeso(land.monthlyDue)}/mo target'
+                            : land.termMonths > 1 && land.monthlyDue > 0
+                                ? '${formatPeso(land.monthlyDue)}/mo · ${land.computedPaidInstallments}/${land.termMonths} paid · ${land.dueDateLabel}'
+                                : 'Due ${land.dueDateLabel}',
                         style: tt.bodySmall,
                       ),
                     ],

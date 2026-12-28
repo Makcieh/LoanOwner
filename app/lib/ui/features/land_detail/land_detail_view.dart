@@ -13,6 +13,7 @@ import '../../core/widgets/bill_screenshot_import_dialog.dart';
 import '../../core/widgets/floating_land_island.dart';
 import '../../core/widgets/loan_owner_field.dart';
 import '../../core/widgets/monthly_bills_section.dart';
+import '../../core/widgets/savings_pace_selector.dart';
 import '../../core/widgets/tactile_components.dart';
 
 class LandDetailView extends StatefulWidget {
@@ -40,7 +41,7 @@ class _LandDetailViewState extends State<LandDetailView> {
   }
 
   void _syncDefaultsForLand(LandPlot land) {
-    final key = '${land.id}/${land.defaultPayerId}';
+    final key = '${land.id}/${land.defaultPayerId}/${land.monthlyDue}';
     if (_initializedForLandId == key) return;
     _initializedForLandId = key;
     _selectedPayerId = land.defaultPayerId;
@@ -72,7 +73,8 @@ class _LandDetailViewState extends State<LandDetailView> {
       );
       if (!mounted) return;
       final applied = roundPesos(math.min(amount, land.remainingAmount));
-      _amountController.text = updated.isDone ? '' : formatPesoInput(updated.nextInstallmentDue);
+      _amountController.text = updated.isDone || updated.isFlexibleSavings
+          ? '' : formatPesoInput(updated.nextInstallmentDue);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -566,7 +568,7 @@ class _LandDetailViewState extends State<LandDetailView> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 12,
                 children: [
-                  Text('Who paid?', style: tt.labelMedium),
+                  Text(land.isSavings ? 'Who deposited?' : 'Who paid?', style: tt.labelMedium),
                   if (land.isSpayLater) AllPaidButton(
                     land: land,
                     method: _selectedMethod,
@@ -592,7 +594,7 @@ class _LandDetailViewState extends State<LandDetailView> {
                         onTap: () => setState(() {
                           _selectedPayerId = o.caretakerId;
                           final ownerLeft = roundPesos(math.max(0.0, o.shareAmount - o.paidAmount));
-                          if (!o.isSelf && ownerLeft > 0) {
+                          if (!land.isSavings && !o.isSelf && ownerLeft > 0) {
                             _amountController.text = formatPesoInput(ownerLeft);
                           }
                         }),
@@ -835,6 +837,8 @@ class _InstallmentPlanCard extends StatelessWidget {
                         valueColor: cs.tertiary,
                       ),
                   ],
+                ] else if (land.isFlexibleSavings) ...[
+                  _DetailMetricRow(label: 'Deposits', value: 'Save anytime', valueColor: cs.secondary),
                 ] else ...[
                   _DetailMetricRow(
                     label: 'Target timeline',
@@ -1088,7 +1092,12 @@ class _IslandProgressHero extends StatelessWidget {
                   '${formatPeso(land.paidAmount)} / ${formatPeso(land.totalAmount)} (${land.progressPercent}%)',
                   style: LoanOwnerTheme.monoMd(context),
                 ),
-                Text('Due ${land.dueDateLabel}', style: tt.bodySmall),
+                Text(
+                  land.isSavings
+                      ? land.isDone ? 'Goal reached' : land.isFlexibleSavings ? 'Save anytime' : 'Target ${land.dueDateLabel}'
+                      : 'Due ${land.dueDateLabel}',
+                  style: tt.bodySmall,
+                ),
               ],
             ),
           ),
@@ -1528,6 +1537,8 @@ class _EditLandDialogState extends State<_EditLandDialog> {
   late final TextEditingController _interestController;
   late String _structureType;
   late DateTime _dueDate;
+  late bool _monthlySavings;
+  bool get _flexibleSavings => widget.land.isSavings && !_monthlySavings;
   bool _saving = false;
 
   @override
@@ -1538,7 +1549,8 @@ class _EditLandDialogState extends State<_EditLandDialog> {
     _purposeController = TextEditingController(text: l.purpose);
     _shopController = TextEditingController(text: l.shopName);
     _totalController = TextEditingController(text: formatPesoInput(l.totalAmount));
-    _monthlyController = TextEditingController(text: formatPesoInput(l.monthlyDue));
+    _monthlySavings = l.isSavings && !l.isFlexibleSavings;
+    _monthlyController = TextEditingController(text: l.isFlexibleSavings ? '' : formatPesoInput(l.monthlyDue));
     _termController = TextEditingController(text: '${l.termMonths}');
     _interestController = TextEditingController(text: '${l.interestRate}');
     _structureType = l.structureType;
@@ -1560,12 +1572,24 @@ class _EditLandDialogState extends State<_EditLandDialog> {
   Future<void> _save() async {
     final name = _nameController.text.trim();
     final total = parsePesos(_totalController.text);
-    final monthly = parsePesos(_monthlyController.text);
+    final monthly = _flexibleSavings ? 0.0 : parsePesos(_monthlyController.text);
     final term = (int.tryParse(_termController.text.trim()) ?? 1).clamp(1, 120);
     final rate = (double.tryParse(_interestController.text.trim()) ?? 0).clamp(0.0, 100.0);
     if (name.isEmpty || total <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Name and total amount above ₱0 are required.')),
+      );
+      return;
+    }
+    if (widget.land.isSavings && total < widget.land.paidAmount) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('The goal cannot be less than the amount already saved.')),
+      );
+      return;
+    }
+    if (_monthlySavings && monthly <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a monthly target above ₱0 or choose Save anytime.')),
       );
       return;
     }
@@ -1583,6 +1607,7 @@ class _EditLandDialogState extends State<_EditLandDialog> {
         structureType: _structureType,
         totalAmount: total,
         monthlyDue: monthly,
+        monthlyDueOverride: widget.land.isSavings ? _monthlySavings : null,
         termMonths: term,
         interestRate: rate,
         dueDate: InstallmentCalculator.toIsoDate(_dueDate),
@@ -1631,13 +1656,31 @@ class _EditLandDialogState extends State<_EditLandDialog> {
                 TextField(controller: _shopController),
               ],
               const SizedBox(height: 10),
+              if (widget.land.isSavings) ...[
+                SavingsPaceSelector(
+                  monthly: _monthlySavings,
+                  onChanged: (monthly) => setState(() {
+                    _monthlySavings = monthly;
+                    if (monthly && _monthlyController.text.isEmpty) {
+                      final remaining = parsePesos(_totalController.text) - widget.land.paidAmount;
+                      final months = (int.tryParse(_termController.text) ?? 6).clamp(1, 120);
+                      _monthlyController.text = formatPesoInput(roundPesos(math.max(0.01, remaining / months)));
+                      if (_dueDate.isBefore(DateTime.now())) {
+                        final now = DateTime.now();
+                        _dueDate = InstallmentCalculator.addMonthsClamped(now, months, now.day);
+                      }
+                    }
+                  }),
+                ),
+                const SizedBox(height: 12),
+              ],
               Row(
                 children: [
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Total payable (₱)', style: tt.labelMedium),
+                        Text(widget.land.isSavings ? 'Savings goal (₱)' : 'Total payable (₱)', style: tt.labelMedium),
                         const SizedBox(height: 4),
                         TextField(
                           controller: _totalController,
@@ -1646,48 +1689,16 @@ class _EditLandDialogState extends State<_EditLandDialog> {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Monthly due (₱)', style: tt.labelMedium),
-                        const SizedBox(height: 4),
-                        TextField(
-                          controller: _monthlyController,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Term (months)', style: tt.labelMedium),
-                        const SizedBox(height: 4),
-                        TextField(
-                          controller: _termController,
-                          keyboardType: TextInputType.number,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (!widget.land.isSavings) ...[
+                  if (!_flexibleSavings) ...[
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Interest (%/mo)', style: tt.labelMedium),
+                          Text(widget.land.isSavings ? 'Monthly target (₱)' : 'Monthly due (₱)', style: tt.labelMedium),
                           const SizedBox(height: 4),
                           TextField(
-                            controller: _interestController,
+                            controller: _monthlyController,
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
                           ),
                         ],
@@ -1696,33 +1707,69 @@ class _EditLandDialogState extends State<_EditLandDialog> {
                   ],
                 ],
               ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Due date: ${formatMonthDayYear(dueIso)}',
-                      style: LoanOwnerTheme.monoSm(context),
+              if (!_flexibleSavings) ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(widget.land.isSavings ? 'Timeline (months)' : 'Term (months)', style: tt.labelMedium),
+                          const SizedBox(height: 4),
+                          TextField(
+                            controller: _termController,
+                            keyboardType: TextInputType.number,
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  TextButton.icon(
-                    onPressed: () async {
-                      final now = DateTime.now();
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: _dueDate,
-                        firstDate: DateTime(now.year - 5),
-                        lastDate: DateTime(now.year + 30),
-                      );
-                      if (picked != null) {
-                        setState(() => _dueDate = DateTime(picked.year, picked.month, picked.day));
-                      }
-                    },
-                    icon: const Icon(Icons.calendar_today_outlined, size: 16),
-                    label: const Text('Change'),
-                  ),
-                ],
-              ),
+                    if (!widget.land.isSavings) ...[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Interest (%/mo)', style: tt.labelMedium),
+                            const SizedBox(height: 4),
+                            TextField(
+                              controller: _interestController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        widget.land.isSavings ? 'Target ${formatMonthDayYear(dueIso)}' : 'Due date: ${formatMonthDayYear(dueIso)}',
+                        style: LoanOwnerTheme.monoSm(context),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () async {
+                        final now = DateTime.now();
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: _dueDate,
+                          firstDate: DateTime(now.year - 5),
+                          lastDate: DateTime(now.year + 30),
+                        );
+                        if (picked != null) {
+                          setState(() => _dueDate = DateTime(picked.year, picked.month, picked.day));
+                        }
+                      },
+                      icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                      label: const Text('Change'),
+                    ),
+                  ],
+                ),
+              ],
               if (!widget.land.isSpayLater) ...[
                 const SizedBox(height: 10),
                 Text('Land style', style: tt.labelMedium),

@@ -37,12 +37,13 @@ export interface StageInfo {
 export function computeStageInfo(paidAmount: number, totalAmount: number): StageInfo {
   const safeTotal = Math.max(0.01, totalAmount);
   const clampedPaid = Math.max(0, Math.min(paidAmount, safeTotal));
-  const percent = Math.min(100, Math.round((clampedPaid / safeTotal) * 100));
+  const complete = roundPesos(safeTotal - clampedPaid) === 0;
+  const percent = complete ? 100 : Math.min(99, Math.round((clampedPaid / safeTotal) * 100));
 
   let stage: 1 | 2 | 3 | 4;
   let label: 'Poor' | 'Developing' | 'Growing' | 'Done';
 
-  if (percent >= 100 || roundPesos(safeTotal - clampedPaid) <= 0) {
+  if (complete) {
     stage = 4;
     label = 'Done';
   } else if (percent >= 50) {
@@ -200,6 +201,8 @@ export function buildInstallmentSchedule(params: {
   firstDueDate: string;
   billingDay: number;
 }): InstallmentRow[] {
+  // A savings target is never a debt installment.
+  if (params.planType === 'savings') return [];
   const term = Math.max(1, Math.min(120, params.termMonths || 1));
   const total = roundPesos(Math.max(0, params.totalAmount));
   const perMonth = params.monthlyDue > 0 ? roundPesos(params.monthlyDue) : roundPesos(total / term);
@@ -449,6 +452,7 @@ export function resolveNextUnpaidDueDate(params: {
   billingDay: number;
   bills?: MonthlyBillEntry[];
 }): string {
+  if (params.planType === 'savings') return params.firstDueDate;
   if (params.bills && params.bills.length > 0) {
     const nextBill = params.bills.find((b) => b.status !== 'paid');
     if (nextBill) return nextBill.dueDate;

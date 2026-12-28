@@ -130,7 +130,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
         return Column(
           children: [
             OrchardPageHeader(
-              title: 'Log Payment',
+              title: selectedLand.isSavings ? 'Log Deposit' : 'Log Payment',
               icon: Icons.payments_outlined,
               subtitle: 'Record a payment or savings deposit',
               trailingText: projectedXp > 0 ? '+$projectedXp XP' : null,
@@ -283,7 +283,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
               spacing: 8,
               runSpacing: 4,
               children: [
-                Text('After payment', style: tt.labelLarge),
+                Text(land.isSavings ? 'After deposit' : 'After payment', style: tt.labelLarge),
                 Text(
                   '${formatPeso(math.max(0.0, land.remainingAmount - math.max(0.0, _amount)))} left · ${projected.percent}%',
                   style: LoanOwnerTheme.monoMd(context, color: cs.primary),
@@ -352,10 +352,10 @@ class _LogPaymentViewState extends State<LogPaymentView> {
           icon: const Icon(Icons.payments, size: 18),
           label: Text(
             land.isDone
-                ? 'Already Paid Off'
+                ? land.isSavings ? 'Goal reached' : 'Already Paid Off'
                 : _submitting
                 ? 'Logging...'
-                : 'Confirm & Log Payment',
+                : land.isSavings ? 'Confirm Deposit' : 'Confirm & Log Payment',
           ),
         ),
         if (_loggedSuccess) ...[
@@ -372,7 +372,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Payment logged! Earned +$_lastEarnedXp XP.',
+                    '${land.isSavings ? 'Deposit' : 'Payment'} logged! Earned +$_lastEarnedXp XP.',
                     style: tt.labelMedium?.copyWith(color: cs.onSecondaryContainer),
                   ),
                 ),
@@ -411,7 +411,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 runSpacing: 4,
                 children: [
                   Text(
-                    isDesktop ? '1. Select Land Plot' : '1. Which land are you paying?',
+                    isDesktop ? '1. Select Land Plot' : '1. Choose a land',
                     style: tt.titleLarge,
                   ),
                   Text('${lands.length} ${lands.length == 1 ? 'plot' : 'plots'}', style: tt.bodySmall),
@@ -436,7 +436,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                               _amountController.text = formatPesoInput(
                                 math.min(land.monthlyDue, land.remainingAmount),
                               );
-                            } else if (land.isDone) {
+                            } else {
                               _amountController.clear();
                             }
                           });
@@ -502,7 +502,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 spacing: 8,
                 runSpacing: 4,
                 children: [
-                  Text(isDesktop ? '2. Amount & Owner' : '2. Payment amount', style: tt.titleLarge),
+                  Text(selectedLand.isSavings ? '2. Deposit amount' : isDesktop ? '2. Amount & Owner' : '2. Payment amount', style: tt.titleLarge),
                   Text(
                     '${formatPeso(selectedLand.remainingAmount)} left',
                     style: tt.bodySmall?.copyWith(color: cs.primary),
@@ -510,7 +510,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 ],
               ),
               const SizedBox(height: 12),
-              Text('Amount paid', style: tt.labelLarge),
+              Text(selectedLand.isSavings ? 'Amount to save' : 'Amount paid', style: tt.labelLarge),
               const SizedBox(height: 6),
               TextField(
                 controller: _amountController,
@@ -522,7 +522,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                   hintText: '0.00',
                   helperText: _amount > selectedLand.remainingAmount
                       ? 'Only ${formatPeso(selectedLand.remainingAmount)} will be applied.'
-                      : null,
+                      : selectedLand.isFlexibleSavings ? 'Save any amount whenever you like.' : null,
                   helperMaxLines: 2,
                 ),
               ),
@@ -543,7 +543,9 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                   if (selectedLand.monthlyDue > 0 &&
                       selectedLand.nextInstallmentDue < selectedLand.remainingAmount)
                     OrchardFilterChip(
-                      label: 'Next Due (${formatPeso(selectedLand.nextInstallmentDue)})',
+                      label: selectedLand.isSavings
+                          ? 'Monthly target (${formatPeso(selectedLand.nextInstallmentDue)})'
+                          : 'Next Due (${formatPeso(selectedLand.nextInstallmentDue)})',
                       selected: _amount == selectedLand.nextInstallmentDue,
                       onTap: () => setState(() {
                         _loggedSuccess = false;
@@ -561,7 +563,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                     ),
                   if (selectedLand.remainingAmount > 0)
                     OrchardFilterChip(
-                      label: 'Pay Full',
+                      label: selectedLand.isSavings ? 'Complete goal' : 'Pay Full',
                       selected: _amount == selectedLand.remainingAmount,
                       onTap: () => setState(() {
                         _loggedSuccess = false;
@@ -575,7 +577,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 spacing: 12,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text('Who made this payment?', style: tt.labelLarge),
+                  Text(selectedLand.isSavings ? 'Who deposited?' : 'Who made this payment?', style: tt.labelLarge),
                   if (selectedLand.isSpayLater) AllPaidButton(
                     land: selectedLand,
                     method: _selectedMethod,

@@ -20,10 +20,12 @@ class StageSnapshot {
   static StageSnapshot compute(num paidAmount, num totalAmount) {
     final safeTotal = totalAmount <= 0 ? 1.0 : totalAmount.toDouble();
     final clampedPaid = paidAmount.toDouble().clamp(0.0, safeTotal);
-    final percent = ((clampedPaid / safeTotal) * 100).round().clamp(0, 100);
+    // Rounding must not lock out the final deposit or payment.
+    final complete = roundPesos(safeTotal - clampedPaid) == 0;
+    final percent = complete ? 100 : ((clampedPaid / safeTotal) * 100).round().clamp(0, 99);
     final int stage;
     final String label;
-    if (percent >= 100 || roundPesos(safeTotal - clampedPaid) <= 0.009) {
+    if (complete) {
       stage = 4;
       label = 'Done';
     } else if (percent >= 50) {
@@ -664,6 +666,7 @@ class LandPlot {
   String get effectivePlanetType => inferPlanetType(planType, name, planetType);
   bool get isOnPlanet => effectivePlanetType.isNotEmpty;
   bool get isSLoanPlanet => effectivePlanetType == 'sloan';
+  bool get isFlexibleSavings => isSavings && monthlyDue == 0;
   bool get isGLoanPlanet => effectivePlanetType == 'gloan';
   LandOwnerShare? get soleLoanOwner => isLoan && isOnPlanet && owners.length == 1 ? owners.single : null;
   String? get defaultPayerId => soleLoanOwner?.caretakerId ??
@@ -674,6 +677,7 @@ class LandPlot {
   double get effectivePrincipal => principalAmount > 0 ? roundPesos(principalAmount) : roundPesos(totalAmount);
   String get effectiveFirstDueDate => firstDueDate.isNotEmpty ? firstDueDate : dueDate;
   double get nextInstallmentDue {
+    if (isFlexibleSavings) return 0;
     final nextBill = bills.where((b) => !b.isPaid).firstOrNull;
     if (nextBill != null && nextBill.remainingAmount > 0) {
       return roundPesos(math.min(nextBill.remainingAmount, remainingAmount));
@@ -773,8 +777,9 @@ class LandPlot {
             billingDay: nextBillingDay,
           ).where((r) => r.isPaid).length;
     final overdueList = nextBills.where((b) => b.isOverdue).toList();
-    final resolvedDueLabel = dueDateLabel ??
-        (nextIsSavings && stageInfo.percent >= 100 ? 'Goal' : this.dueDateLabel);
+    final resolvedDueLabel = nextIsSavings && stageInfo.percent >= 100
+        ? 'Goal'
+        : nextIsSavings && nextMonthly == 0 ? 'Anytime' : dueDateLabel ?? this.dueDateLabel;
     final resolvedStmt = nextPlanType == 'spaylater'
         ? (statementDate ??
             InstallmentCalculator.toIsoDate(

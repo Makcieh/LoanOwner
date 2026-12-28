@@ -80,7 +80,7 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Add Payment', style: tt.headlineSmall),
+                        Text(widget.land.isSavings ? 'Add Deposit' : 'Add Payment', style: tt.headlineSmall),
                         const SizedBox(height: 2),
                         Text(
                           '${widget.land.name} · ${formatPeso(widget.land.paidAmount)} / ${formatPeso(widget.land.totalAmount)} (${widget.land.progressPercent}%)',
@@ -96,7 +96,7 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                 ],
               ),
               const SizedBox(height: 16),
-              Text('Payment Amount', style: tt.titleSmall),
+              Text(widget.land.isSavings ? 'Deposit amount' : 'Payment Amount', style: tt.titleSmall),
               const SizedBox(height: 8),
               TextField(
                 controller: _amountController,
@@ -124,7 +124,7 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                   if (widget.land.monthlyDue > 0 &&
                       widget.land.nextInstallmentDue < widget.land.remainingAmount)
                     OrchardFilterChip(
-                      label: 'Next Due (${formatPeso(widget.land.nextInstallmentDue)})',
+                      label: widget.land.isSavings ? 'Monthly target (${formatPeso(widget.land.nextInstallmentDue)})' : 'Next Due (${formatPeso(widget.land.nextInstallmentDue)})',
                       selected: _enteredAmount == widget.land.nextInstallmentDue,
                       onTap: () => setState(
                         () => _amountController.text =
@@ -138,7 +138,7 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                       onTap: () => setState(() => _amountController.text = formatPesoInput(preset)),
                     ),
                   OrchardFilterChip(
-                    label: 'Pay Full Remaining',
+                    label: widget.land.isSavings ? 'Complete goal' : 'Pay Full Remaining',
                     selected: _enteredAmount == widget.land.remainingAmount &&
                         widget.land.remainingAmount > 0,
                     onTap: () => setState(
@@ -153,7 +153,7 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 12,
                   children: [
-                    Text('Who paid?', style: tt.labelMedium),
+                    Text(widget.land.isSavings ? 'Who deposited?' : 'Who paid?', style: tt.labelMedium),
                     if (widget.land.isSpayLater) AllPaidButton(
                       land: widget.land,
                       method: _selectedMethod,
@@ -174,7 +174,7 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                           onTap: () => setState(() {
                             _selectedPayerId = o.caretakerId;
                             final ownerLeft = roundPesos(math.max(0.0, o.shareAmount - o.paidAmount));
-                            if (!o.isSelf && ownerLeft > 0) {
+                            if (!widget.land.isSavings && !o.isSelf && ownerLeft > 0) {
                               _amountController.text = formatPesoInput(ownerLeft);
                             }
                           }),
@@ -274,7 +274,7 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                     context.go('/pay?landId=${widget.land.id}');
                   },
                   icon: const Icon(Icons.receipt_long, size: 16),
-                  label: const Text('Open full Log Payment form'),
+                  label: Text(widget.land.isSavings ? 'Open full deposit form' : 'Open full Log Payment form'),
                 ),
               ),
               const SizedBox(height: 12),
@@ -304,8 +304,8 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                                 SnackBar(
                                   content: Text(
                                     upgraded
-                                        ? 'Payment logged! +$xp XP & ${updated.name} evolved to Stage ${updated.stage}!'
-                                        : 'Payment logged! Earned +$xp XP.',
+                                        ? '${widget.land.isSavings ? 'Deposit' : 'Payment'} logged! +$xp XP & ${updated.name} evolved to Stage ${updated.stage}!'
+                                        : '${widget.land.isSavings ? 'Deposit' : 'Payment'} logged! Earned +$xp XP.',
                                   ),
                                 ),
                               );
@@ -323,7 +323,7 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                               if (mounted) setState(() => _submitting = false);
                             }
                           },
-                    child: const Text('Confirm Payment'),
+                    child: Text(widget.land.isSavings ? 'Confirm Deposit' : 'Confirm Payment'),
                   ),
                 ],
               ),

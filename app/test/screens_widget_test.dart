@@ -140,6 +140,82 @@ void main() {
       expect(ctrl.lands.first.monthlyDue, 2500);
     });
 
+    testWidgets('Save anytime hides the schedule and allows irregular deposits and pace changes', (tester) async {
+      final ctrl = LoanOwnerController(startAuthenticated: true);
+      Future<void> tap(String label) async {
+        final item = find.text(label).last;
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      await pumpRoute(tester, route: '/create', viewport: mobileSize, controller: ctrl);
+      await tap('Savings');
+      await tap('Emergency Fund');
+      await tap('₱15,000');
+      expect(find.text('Planned monthly deposit (₱)'), findsNothing);
+      expect(find.text('Target goal date'), findsNothing);
+      await tap('Monthly target');
+      expect(find.text('Planned monthly deposit (₱)'), findsOneWidget);
+      expect(find.text('Target goal date'), findsOneWidget);
+      await tap('Save anytime');
+      await tap('Claim & Plant Land');
+      final goal = ctrl.lands.single;
+      expect(goal.isFlexibleSavings, isTrue);
+      expect(goal.nextInstallmentDue, 0);
+      expect(goal.schedule, isEmpty);
+      expect(ctrl.upcomingDueDates, isEmpty);
+      await pumpRoute(tester, route: '/lands/${goal.id}', viewport: mobileSize, controller: ctrl);
+      final input = find.byType(TextField).first;
+      expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+      for (final value in ['100.25', '330']) {
+        await tester.ensureVisible(input);
+        await tester.enterText(input, value);
+        await tester.pumpAndSettle();
+        await tap('Add Deposit');
+        expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+      }
+      expect(ctrl.lands.single.paidAmount, 430.25);
+      for (final pace in ['Monthly target', 'Save anytime']) {
+        await tester.tap(find.byTooltip('Land options'));
+        await tester.pumpAndSettle();
+        await tap('Edit land');
+        await tap(pace);
+        await tap('Save Changes');
+        expect(ctrl.lands.single.isFlexibleSavings, pace == 'Save anytime');
+        expect(ctrl.lands.single.paidAmount, 430.25);
+        expect(ctrl.paymentsForLand(goal.id), hasLength(2));
+      }
+      await pumpRoute(tester, route: '/', viewport: webSize, controller: ctrl);
+      await tap('Save');
+      expect(find.text('Confirm Deposit'), findsOneWidget);
+      expect(tester.widget<TextField>(find.byType(TextField).first).controller!.text, isEmpty);
+    });
+
+    test('Adding a goal item preserves its savings pace and progress after a reload', () async {
+      final ctrl = LoanOwnerController(startAuthenticated: true);
+      for (final monthly in [0.0, 500.0]) {
+        final goal = await ctrl.createLand(
+          name: 'Trip', purpose: 'Vacation', planType: 'savings', category: 'savings',
+          structureType: 'orchard', totalAmount: 3000, monthlyDue: monthly, termMonths: 6,
+          dueDate: '2027-12-15', products: const [], owners: const [],
+        );
+        await ctrl.logPayment(landId: goal.id, amount: 125.75, method: 'Cash');
+        await ctrl.addProductToLand(goal.id, const LandProduct(id: 'food', name: 'Meals', amount: 500));
+        final saved = LandPlot.fromJson(ctrl.findLand(goal.id)!.toJson());
+        expect(saved.monthlyDue, monthly);
+        expect(saved.paidAmount, 125.75);
+        expect(saved.dueDate, '2027-12-15');
+        expect(saved.nextInstallmentDue, monthly);
+        expect(ctrl.upcomingDueDates, isEmpty);
+        await ctrl.logPayment(landId: goal.id, amount: saved.remainingAmount - 0.01, method: 'Cash');
+        expect(ctrl.findLand(goal.id)!.isDone, isFalse);
+        await ctrl.logPayment(landId: goal.id, amount: 0.01, method: 'Cash');
+        expect(ctrl.findLand(goal.id)!.isDone, isTrue);
+      }
+    });
+
     testWidgets('5. Land Detail (Mobile & Web)', (tester) async {
       final ctrl = await controllerWithOneLand();
       final id = ctrl.lands.first.id;

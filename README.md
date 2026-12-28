@@ -25,6 +25,15 @@ LoanOwner records payments you make elsewhere. Always pay your lender through it
 
 *Previews use sample data and a fallback font. [View Monthly Insights in dark mode](docs/screenshots/insights.png).*
 
+## Choose how you save
+
+Open **Build → Savings** and enter a goal amount. Choose the pace that fits you.
+
+- **Save anytime** is the default for new goals. Add any amount when you have money to set aside. There’s no deadline or scheduled deposit.
+- **Monthly target** suggests a deposit based on your timeline. You can change the amount, skip a month, or make several smaller deposits.
+
+Tap **Save** on the map to record a deposit. To switch plans, open the goal and choose **Edit land**. Your existing deposits and progress stay with the goal. Neither option creates overdue bills or automatic transfers.
+
 ## Track a loan for someone else
 
 If a friend uses your SLoan or GLoan account, choose **Loan owner** when you create the loan or review an import. Select the person or use **Add a person**. Each loan can have a different owner, even when you scan several together.

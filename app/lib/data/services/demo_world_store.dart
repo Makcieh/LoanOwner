@@ -295,7 +295,7 @@ class DemoWorldStore {
       activeLoanCount: activeLoans.length,
       savingsTotal: savingsTotal,
       savingsGoal: savingsGoal,
-      savingsPercent: savingsGoal > 0 ? ((savingsTotal / savingsGoal) * 100).round() : 0,
+      savingsPercent: savingsGoal > 0 ? StageSnapshot.compute(savingsTotal, savingsGoal).percent : 0,
       overallPayoffPercent: totalTarget > 0 ? ((totalPaid / totalTarget) * 100).round() : 0,
       totalLands: lands.length,
       nextMilestoneDue: nextDue == null
@@ -580,7 +580,9 @@ class DemoWorldStore {
                 ? (safeTotal / monthlyDue).ceil()
                 : 1))
         .clamp(1, 120);
-    final resolvedMonthly = monthlyDue != null && monthlyDue > 0
+    final resolvedMonthly = resolvedPlanType == 'savings'
+        ? roundPesos(monthlyDue ?? 0)
+        : monthlyDue != null && monthlyDue > 0
         ? roundPesos(monthlyDue)
         : roundPesos(math.min(safeTotal, math.max(0.01, safeTotal / resolvedTerm)));
     final resolvedPrincipal =
@@ -769,7 +771,7 @@ class DemoWorldStore {
       monthlyDueOverride: monthlyDueOverride,
       dueDate: cleanDue,
       firstDueDate: cleanDue,
-      dueDateLabel: formatMonthDay(cleanDue),
+      dueDateLabel: resolvedPlanType == 'savings' && resolvedMonthly == 0 ? 'Anytime' : formatMonthDay(cleanDue),
       statementDate: resolvedPlanType == 'spaylater'
           ? InstallmentCalculator.toIsoDate(
               InstallmentCalculator.subtractDays(
@@ -1109,13 +1111,16 @@ class DemoWorldStore {
 
     final nextPlanType = planType ?? existing.planType;
     final nextTotal = roundPesos(math.max(0.01, totalAmount ?? existing.totalAmount));
+    if (nextPlanType == 'savings' && nextTotal < existing.paidAmount) {
+      throw StateError('The goal cannot be less than the amount already saved.');
+    }
     final nextPaid = roundPesos(existing.paidAmount.clamp(0.0, nextTotal));
     final nextTerm = (termMonths ?? existing.termMonths).clamp(1, 120);
     final nextMonthly = roundPesos(monthlyDue ?? existing.monthlyDue);
     final cleanDue = dueDate != null && dueDate.length >= 10
         ? dueDate.substring(0, 10)
         : (dueDate ?? existing.dueDate);
-    final nextFirstDue = dueDate != null && existing.paidAmount == 0
+    final nextFirstDue = nextPlanType == 'savings' || (dueDate != null && existing.paidAmount == 0)
         ? cleanDue
         : existing.effectiveFirstDueDate;
     final nextBillingDay = (billingDay ??
@@ -1141,16 +1146,16 @@ class DemoWorldStore {
             : 'my_lands';
 
     final updated = existing.copyWith(
-      owners: existing.soleLoanOwner == null
-          ? existing.owners
-          : [existing.soleLoanOwner!.copyWith(shareAmount: nextTotal, paidAmount: nextPaid)],
+      owners: existing.soleLoanOwner != null || (nextPlanType == 'savings' && existing.owners.length == 1)
+          ? [existing.owners.single.copyWith(shareAmount: nextTotal, paidAmount: nextPaid)]
+          : existing.owners,
       name: name?.trim(),
       purpose: purpose?.trim(),
       category: nextCategory,
       planType: nextPlanType,
       structureType: nextPlanType == 'spaylater' ? 'spaylater' : structureType,
       totalAmount: nextTotal,
-      principalAmount: principalAmount,
+      principalAmount: nextPlanType == 'savings' ? nextTotal : principalAmount,
       paidAmount: nextPaid,
       termMonths: nextTerm,
       monthlyDue: nextMonthly,
@@ -1435,13 +1440,13 @@ class DemoWorldStore {
     final nextPrincipal = roundPesos(math.max(0.01, principalSum > 0 ? principalSum : nextTotal));
     final nextPaid = roundPesos(land.paidAmount.clamp(0.0, nextTotal));
     final nextUnpaidBill = projectedBills.where((b) => !b.isPaid).firstOrNull;
-    final nextMonthly = roundPesos(
+    final nextMonthly = land.isSavings ? land.monthlyDue : roundPesos(
       nextUnpaidBill != null && nextUnpaidBill.remainingAmount > 0
           ? math.min(nextTotal, nextUnpaidBill.remainingAmount)
           : math.min(nextTotal, math.max(0.01, monthlySum > 0 ? monthlySum : nextTotal)),
     );
-    final effectiveTerm = math.max(maxTerm, projectedBills.length);
-    final nextDue = InstallmentCalculator.resolveNextUnpaidDueDate(
+    final effectiveTerm = land.isSavings ? land.termMonths : math.max(maxTerm, projectedBills.length);
+    final nextDue = land.isSavings ? land.dueDate : InstallmentCalculator.resolveNextUnpaidDueDate(
       planType: land.planType,
       totalAmount: nextTotal,
       paidAmount: nextPaid,
@@ -1526,7 +1531,7 @@ class DemoWorldStore {
       shippingFee: shippingSum,
       voucherDiscount: voucherSum,
       dueDate: nextDue,
-      firstDueDate: earliestDue,
+      firstDueDate: land.isSavings ? land.dueDate : earliestDue,
       dueDateLabel: land.isSavings && nextPaid >= nextTotal ? 'Goal' : formatMonthDay(nextDue),
       owners: nextOwners,
       bills: projectedBills,

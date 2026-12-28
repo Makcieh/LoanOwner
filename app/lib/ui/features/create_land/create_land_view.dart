@@ -10,6 +10,7 @@ import '../../core/widgets/app_shell.dart';
 import '../../core/widgets/bill_screenshot_import_dialog.dart';
 import '../../core/widgets/floating_land_island.dart';
 import '../../core/widgets/loan_owner_field.dart';
+import '../../core/widgets/savings_pace_selector.dart';
 import '../../core/widgets/tactile_components.dart';
 
 class CreateLandView extends StatefulWidget {
@@ -49,6 +50,8 @@ class _CreateLandViewState extends State<CreateLandView> {
   int _termMonths = 6;
   bool _useCustomTerm = false;
   bool _monthlyOverride = false;
+  bool _monthlySavings = false;
+  bool get _flexibleSavings => _planType == 'savings' && !_monthlySavings;
   bool _isZeroInterest = false;
   String _feeMode = 'none'; // none | added | deducted
   int _billingDay = 5;
@@ -550,6 +553,13 @@ class _CreateLandViewState extends State<CreateLandView> {
       );
       return;
     }
+    if (_planType == 'savings' && _monthlySavings &&
+        (calc.monthlyDue <= 0 || (_monthlyOverride && _customMonthlyDue == null))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a monthly target above ₱0 or choose Save anytime.')),
+      );
+      return;
+    }
 
     setState(() => _submitting = true);
 
@@ -666,7 +676,7 @@ class _CreateLandViewState extends State<CreateLandView> {
         totalAmount: calc.totalPayable,
         principalAmount: _financedPrincipal > 0 ? _financedPrincipal : calc.totalPayable,
         termMonths: calc.termMonths,
-        monthlyDue: calc.monthlyDue,
+        monthlyDue: _flexibleSavings ? 0 : calc.monthlyDue,
         interestRate: calc.effectiveInterestRate,
         processingFeeRate: calc.processingFeeRate,
         processingFeeMode: calc.processingFeeMode,
@@ -676,7 +686,7 @@ class _CreateLandViewState extends State<CreateLandView> {
         voucherDiscount: _voucherDiscount,
         shopName: _planType == 'spaylater' ? _shopNameController.text.trim() : '',
         lateFeeRate: _lateFeeRate,
-        monthlyDueOverride: _monthlyOverride,
+        monthlyDueOverride: !_flexibleSavings && _monthlyOverride,
         dueDate: _firstDueIso,
         products: preparedProducts,
         owners: selectedOwners,
@@ -839,7 +849,7 @@ class _CreateLandViewState extends State<CreateLandView> {
           const SizedBox(height: 2),
           Text(
             _planType == 'savings'
-                ? 'Goal · ${calc.monthlyDue > 0 ? '${formatPeso(calc.monthlyDue)}/mo plan' : 'Flexible deposits'}'
+                ? _flexibleSavings ? 'Save anytime' : 'Monthly target · ${formatPeso(calc.monthlyDue)}'
                 : calc.monthlyDue > 0
                     ? '${formatPeso(calc.monthlyDue)}/mo · ${termLabel(calc.termMonths, isSpayLater: _planType == 'spaylater')}'
                     : '${structureDisplayName(_selectedStructure)} · Enter amount',
@@ -850,7 +860,7 @@ class _CreateLandViewState extends State<CreateLandView> {
             _planType == 'spaylater'
                 ? 'Due ${formatMonthDay(_firstDueIso)} · Bill ready ${formatMonthDay(_statementDateIso)}'
                 : _planType == 'savings'
-                    ? 'Target ${formatMonthDayYear(_firstDueIso)} · ${activeOwners.length} ${activeOwners.length == 1 ? 'person' : 'people'}'
+                    ? '${_flexibleSavings ? 'No deadline' : 'Target ${formatMonthDayYear(_firstDueIso)}'} · ${activeOwners.length} ${activeOwners.length == 1 ? 'person' : 'people'}'
                     : 'First due ${formatMonthDayYear(_firstDueIso)} · ${activeOwners.length} ${activeOwners.length == 1 ? 'person' : 'people'}',
             style: tt.bodySmall,
           ),
@@ -1698,43 +1708,53 @@ class _CreateLandViewState extends State<CreateLandView> {
             ],
           ),
           const SizedBox(height: 18),
-          _buildTermSelector(context, terms: terms, isDesktop: isDesktop),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Planned monthly deposit (₱)', style: tt.labelLarge),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: _monthlyController,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      style: LoanOwnerTheme.monoMd(context),
-                      onChanged: (_) => setState(() => _monthlyOverride = true),
-                      decoration: const InputDecoration(prefixText: '₱ ', hintText: '2500'),
-                    ),
-                  ],
-                ),
-              ),
-              if (_monthlyOverride) ...[
-                const SizedBox(width: 8),
-                Padding(
-                  padding: const EdgeInsets.only(top: 22),
-                  child: TextButton(
-                    onPressed: () => setState(() {
-                      _monthlyOverride = false;
-                      _syncAutoMonthlyText();
-                    }),
-                    child: const Text('Auto'),
+          SavingsPaceSelector(
+            monthly: _monthlySavings,
+            onChanged: (monthly) => setState(() {
+              _monthlySavings = monthly;
+              _syncAutoMonthlyText();
+            }),
+          ),
+          if (_monthlySavings) ...[
+            const SizedBox(height: 16),
+            _buildTermSelector(context, terms: terms, isDesktop: isDesktop),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Planned monthly deposit (₱)', style: tt.labelLarge),
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: _monthlyController,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        style: LoanOwnerTheme.monoMd(context),
+                        onChanged: (_) => setState(() => _monthlyOverride = true),
+                        decoration: const InputDecoration(prefixText: '₱ ', hintText: '2500'),
+                      ),
+                    ],
                   ),
                 ),
+                if (_monthlyOverride) ...[
+                  const SizedBox(width: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 22),
+                    child: TextButton(
+                      onPressed: () => setState(() {
+                        _monthlyOverride = false;
+                        _syncAutoMonthlyText();
+                      }),
+                      child: const Text('Auto'),
+                    ),
+                  ),
+                ],
               ],
-            ],
-          ),
-          const SizedBox(height: 16),
-          _buildDueDateRow(context, label: 'Target goal date'),
+            ),
+            const SizedBox(height: 16),
+            _buildDueDateRow(context, label: 'Target goal date'),
+          ],
           const SizedBox(height: 16),
           _buildSummaryBox(context, calc),
           const SizedBox(height: 18),
@@ -2082,12 +2102,15 @@ class _CreateLandViewState extends State<CreateLandView> {
               ),
           ],
           const Divider(height: 16),
-          _SummaryRow(
-            label: _planType == 'savings' ? 'Planned monthly deposit' : 'Monthly installment',
-            value: calc.monthlyDue > 0 ? '${formatPeso(calc.monthlyDue)} / mo' : '—',
-            valueColor: cs.primary,
-            bold: true,
-          ),
+          if (_flexibleSavings)
+            _SummaryRow(label: 'Deposits', value: 'Anytime', valueColor: cs.secondary, bold: true)
+          else
+            _SummaryRow(
+              label: _planType == 'savings' ? 'Planned monthly deposit' : 'Monthly installment',
+              value: calc.monthlyDue > 0 ? '${formatPeso(calc.monthlyDue)} / mo' : '—',
+              valueColor: cs.primary,
+              bold: true,
+            ),
           if (_planType != 'savings')
             _SummaryRow(
               label: 'Total payable',

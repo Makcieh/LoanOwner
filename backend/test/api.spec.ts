@@ -275,6 +275,52 @@ describe('LoanOwner v0.1 Cloudflare Workers + D1 API', () => {
     expect(delRes.status).toBe(200);
   }, 15000);
 
+  it('keeps flexible and monthly savings optional when adding items, depositing and editing', async () => {
+    const signup = await apiFetch('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ fullName: 'Saver', email: 'saver@example.com', password: 'password123' }),
+    });
+    const { token } = await signup.json() as { token: string };
+    type Goal = { id: string; paidAmount: number; monthlyDue: number; dueDate: string;
+      dueDateLabel: string; totalAmount: number; paidInstallments: number; bills: unknown[] };
+    const save = async (path: string, data: unknown, method = 'POST') => {
+      const response = await apiFetch(path, { method, body: JSON.stringify(data) }, token);
+      expect(response.ok).toBe(true);
+      return (await response.json() as { land: Goal }).land;
+    };
+    const goal = await save('/api/lands', {
+      name: 'Trip', category: 'savings', planType: 'savings', structureType: 'orchard',
+      totalAmount: 3000, termMonths: 6, monthlyDue: 0, dueDate: '2027-06-12',
+      products: [{ name: 'Tickets', amount: 3000, totalAmount: 3000, monthlyDue: 500 }],
+    });
+    expect(goal.monthlyDue).toBe(0);
+    expect(goal.dueDateLabel).toBe('Anytime');
+    expect(goal.bills).toEqual([]);
+    const landId = goal.id;
+    const path = '/api/lands/' + landId;
+    await save('/api/payments', { landId, amount: 42.25 });
+    const deposited = await save('/api/payments', { landId, amount: 900 });
+    expect(deposited.paidAmount).toBe(942.25);
+    expect(deposited.monthlyDue).toBe(0);
+    expect(deposited.paidInstallments).toBe(0);
+    const monthly = await save(path, { monthlyDue: 350, dueDate: '2027-11-10' }, 'PATCH');
+    expect(monthly.monthlyDue).toBe(350);
+    const added = await save(path + '/products', { name: 'Meals', amount: 500, totalAmount: 500 });
+    expect(added.totalAmount).toBe(3500);
+    expect(added.monthlyDue).toBe(350);
+    const extra = await save('/api/payments', { landId, amount: 50 });
+    expect(extra.dueDate).toBe('2027-11-10');
+    const flexible = await save(path, { monthlyDue: 0 }, 'PATCH');
+    expect(flexible.paidAmount).toBe(992.25);
+    expect(flexible.monthlyDue).toBe(0);
+    const calendar = await (await apiFetch('/api/calendar?year=2027&month=11', {}, token)).json();
+    expect(calendar).toMatchObject({ dueTotalInMonth: 0, upcomingDueDates: [] });
+    const almost = await save('/api/payments', { landId, amount: 2507.74 });
+    expect(almost).toMatchObject({ progressPercent: 99, remainingAmount: 0.01 });
+    const done = await save('/api/payments', { landId, amount: 0.01 });
+    expect(done).toMatchObject({ progressPercent: 100, paidAmount: 3500, remainingAmount: 0 });
+  }, 15000);
+
   it('supports SPayLater installments, security checks, lifetime XP, daily streak, and CRUD', async () => {
     const signupA = await apiFetch('/api/auth/signup', {
       method: 'POST',
