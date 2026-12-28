@@ -108,7 +108,7 @@ const loanImportSchema = z.object({
 const importBillSchema = z.object({
   landId: z.string().trim().min(1).optional(),
   landName: z.string().trim().min(1).max(80).optional(),
-  provider: z.enum(['spaylater', 'sloan', 'gloan']).default('spaylater'),
+  provider: z.enum(['spaylater', 'tiktok', 'sloan', 'gloan']).default('spaylater'),
   billingDay: z.number().int().min(1).max(31).default(15),
   replaceExisting: z.boolean().default(false),
   items: z.array(productInputSchema).max(200).default([]),
@@ -396,7 +396,8 @@ function buildUpsertBillStmt(
   planType: string,
   input: z.infer<typeof billInputSchema>,
   now: string,
-  lenderName = ''
+  lenderName = '',
+  preservePayments = false
 ): D1PreparedStatement {
   const dueDate = input.dueDate.slice(0, 10);
   const billMonth = input.billMonth ?? billMonthFromDueDate(dueDate, planType === 'spaylater' && payLaterProvider(lenderName) === 'Shopee');
@@ -424,7 +425,8 @@ function buildUpsertBillStmt(
          END,
          is_manual_override = excluded.is_manual_override,
          note = CASE WHEN excluded.note != '' THEN excluded.note ELSE land_bills.note END,
-         updated_at = excluded.updated_at`
+         updated_at = excluded.updated_at
+       ${preservePayments ? "WHERE land_bills.paid_amount = 0 AND land_bills.status != 'paid'" : ''}`
     )
     .bind(
       crypto.randomUUID(),
@@ -604,7 +606,10 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
   if (useBillsTotals && caretakersInfo.self) {
     const assignedSoFar = roundPesos([...shareByCaretaker.values()].reduce((s, v) => s + v, 0));
     const delta = roundPesos(nextTotal - assignedSoFar);
-    if (delta > 0.009) {
+    if (isSpayLater && payLaterProvider(land.lender_name) === 'TikTok' &&
+        shareByCaretaker.size === 1 && shareByCaretaker.has(caretakersInfo.self.id)) {
+      shareByCaretaker.set(caretakersInfo.self.id, nextTotal);
+    } else if (delta > 0.009) {
       shareByCaretaker.set(
         caretakersInfo.self.id,
         roundPesos((shareByCaretaker.get(caretakersInfo.self.id) ?? 0) + delta)
@@ -1596,9 +1601,10 @@ landRoutes.post('/import-bill', async (c) => {
   }
 
   const now = new Date().toISOString();
-  const isSpayLater = data.provider === 'spaylater';
-  const planType = isSpayLater ? 'spaylater' : 'loan';
-  const structureType = isSpayLater ? 'spaylater' : data.provider === 'gloan' ? 'hotel' : 'farm';
+  const isTikTok = data.provider === 'tiktok';
+  const provider = isTikTok ? 'TikTok' : data.provider === 'spaylater' ? 'Shopee' : '';
+  const planType = provider ? 'spaylater' : 'loan';
+  const structureType = provider ? 'spaylater' : data.provider === 'gloan' ? 'hotel' : 'farm';
 
   let targetLand: LandRow | null = null;
   if (data.landId) {
@@ -1606,11 +1612,12 @@ landRoutes.post('/import-bill', async (c) => {
       .bind(data.landId, userId)
       .first<LandRow>();
     if (!targetLand) return c.json({ error: 'Target land not found' }, 404);
-    if ((isSpayLater && !usesShopeeBilling(targetLand)) || (!isSpayLater && targetLand.plan_type === 'spaylater')) {
+    if ((provider && (targetLand.plan_type !== 'spaylater' || payLaterProvider(targetLand.lender_name) !== provider)) ||
+        (!provider && targetLand.plan_type === 'spaylater')) {
       return c.json({ error: 'This import does not match the selected PayLater provider.' }, 400);
     }
-  } else if (isSpayLater) {
-    targetLand = await findPayLaterHub(c.env.DB, userId, 'Shopee');
+  } else if (provider) {
+    targetLand = await findPayLaterHub(c.env.DB, userId, provider);
   }
 
   const earliestBillDue =
@@ -1629,7 +1636,7 @@ landRoutes.post('/import-bill', async (c) => {
     createdNewLand = true;
     const defaultName =
       data.landName ??
-      (data.provider === 'spaylater' ? 'SPayLater Hub' : data.provider === 'gloan' ? 'GLoan' : 'SLoan');
+      (isTikTok ? 'TikTok PayLater Hub' : data.provider === 'spaylater' ? 'SPayLater Hub' : data.provider === 'gloan' ? 'GLoan' : 'SLoan');
     const approxTotal = roundPesos(
       Math.max(
         1,
@@ -1648,18 +1655,19 @@ landRoutes.post('/import-bill', async (c) => {
     statements.push(
       c.env.DB.prepare(
         `INSERT INTO lands (
-           id, user_id, name, purpose, category, plan_type, structure_type, total_amount, principal_amount,
+           id, user_id, name, purpose, category, plan_type, lender_name, structure_type, total_amount, principal_amount,
            paid_amount, term_months, monthly_due, interest_rate, processing_fee_rate, processing_fee_mode,
            billing_day, is_zero_interest, shipping_fee, voucher_discount, shop_name, late_fee_rate,
            monthly_due_override, due_date, first_due_date, created_at, updated_at
          )
-         VALUES (?, ?, ?, ?, 'my_lands', ?, ?, ?, ?, 0, ?, ?, 0, 0, 'none', ?, 0, 0, 0, '', 0, 0, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, 'my_lands', ?, ?, ?, ?, ?, 0, ?, ?, 0, 0, 'none', ?, 0, 0, 0, '', 0, 0, ?, ?, ?, ?)`
       ).bind(
         targetLandId,
         userId,
         defaultName,
-        isSpayLater ? 'Shopee SPayLater Bills' : `${defaultName} Installments`,
+        isTikTok ? 'TikTok PayLater Bills' : provider ? 'Shopee SPayLater Bills' : `${defaultName} Installments`,
         planType,
+        provider,
         structureType,
         approxTotal,
         approxTotal,
@@ -1690,7 +1698,7 @@ landRoutes.post('/import-bill', async (c) => {
         userId
       )
     );
-    if (data.replaceExisting) {
+    if (data.replaceExisting && !isTikTok) {
       if (data.items.length > 0) {
         statements.push(c.env.DB.prepare(`DELETE FROM land_products WHERE land_id = ?`).bind(targetLandId));
       }
@@ -1716,7 +1724,7 @@ landRoutes.post('/import-bill', async (c) => {
   }
 
   for (const bill of data.bills) {
-    statements.push(buildUpsertBillStmt(c.env.DB, targetLandId, planType, bill, now));
+    statements.push(buildUpsertBillStmt(c.env.DB, targetLandId, planType, bill, now, provider, isTikTok));
   }
 
   if (createdNewLand) {

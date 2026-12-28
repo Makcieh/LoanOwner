@@ -658,6 +658,49 @@ describe('LoanOwner v0.1 Cloudflare Workers + D1 API', () => {
     expect(sloanAddJson.land.owners.find((o) => o.caretakerId === carlo.id)?.shareAmount).toBe(3000);
   }, 15000);
 
+  it('imports scanned TikTok statements into a separate hub with the due month and remaining terms', async () => {
+    const signup = await apiFetch('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ fullName: 'Scan Tester', email: 'scanitems@example.com', password: 'password123' }),
+    });
+    const { token } = await signup.json() as { token: string };
+    const post = (path: string, payload: unknown) =>
+      apiFetch(path, { method: 'POST', body: JSON.stringify(payload) }, token);
+    const scan = await post('/api/scanner/parse-bill', {
+      providerHint: 'tiktok',
+      rawText: 'Amount due ₱99.45\nDue date Jan 5, 2027\nTotal statement ₱100.00\n[2/6] Lamp ₱100.00\nOct 5\n[3/6] Bag ₱61.02\nSep 1\nRefund',
+    });
+    expect(scan.status).toBe(200);
+    const { result } = await scan.json() as { result: { bills: unknown[]; items: unknown[] } };
+    expect(result.items).toHaveLength(1);
+    const payload = {
+      provider: 'tiktok', billingDay: 5, bills: result.bills,
+      items: [{ name: 'Lamp', amount: 500, termMonths: 6, paidInstallments: 1, monthlyDue: 100, dueDate: '2027-01-05' }],
+    };
+    type Hub = { id: string; bills: { billMonth: string; billAmount: number }[]; products: unknown[] };
+    const imported = await post('/api/lands/import-bill', payload);
+    expect(imported.status).toBe(201);
+    const { land } = await imported.json() as { land: Hub };
+    expect(land).toMatchObject({ lenderName: 'TikTok', planType: 'spaylater', totalAmount: 499.45, monthlyDue: 99.45 });
+    expect(land.bills).toHaveLength(5);
+    expect(land.bills[0]).toMatchObject({ billMonth: '2027-01', billAmount: 99.45 });
+    expect(land.bills[1].billAmount).toBe(100);
+    const payment = await post('/api/payments', { landId: land.id, amount: 20, method: 'GCash', billMonth: '2027-01' });
+    expect(payment.status).toBe(201);
+    const updated = await post('/api/lands/import-bill', {
+      ...payload, items: [], bills: [{ billMonth: '2027-01', dueDate: '2027-01-05', billAmount: 79.45 }],
+    });
+    expect(updated.status).toBe(200);
+    const saved = (await updated.json() as { land: Hub }).land;
+    expect(saved.id).toBe(land.id);
+    expect(saved.bills[0]).toMatchObject({ billAmount: 99.45, paidAmount: 20, remainingAmount: 79.45 });
+    const other = await post('/api/lands/import-bill', { ...payload, provider: 'spaylater' });
+    expect(other.status).toBe(201);
+    const shopee = (await other.json() as { land: Hub }).land;
+    expect(shopee.id).not.toBe(land.id);
+    expect((await post('/api/lands/import-bill', { ...payload, landId: shopee.id })).status).toBe(400);
+  });
+
   it('keeps PayLater providers, statement months, imports and All paid balances separate', async () => {
     const signup = await apiFetch('/api/auth/signup', {
       method: 'POST',

@@ -590,7 +590,7 @@ class ScannedBillResult {
     this.source = 'text-parser',
   });
 
-  final String provider; // spaylater | sloan | gloan
+  final String provider; // spaylater | tiktok | sloan | gloan
   final int billingDay;
   final String? statementBillMonth;
   final String? statementDueDate;

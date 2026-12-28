@@ -1,3 +1,4 @@
+import { readTikTokStatement, readTikTokText, StatementError, TIKTOK_PROMPT, TIKTOK_SCHEMA } from '../utils/tiktok_statement';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/require_auth';
@@ -21,7 +22,7 @@ const GEMINI_VISION_MODEL = 'gemini-helium';
 const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1/interactions';
 
 const parseBillRequestSchema = z.object({
-  providerHint: z.enum(['spaylater', 'sloan', 'gloan']).default('spaylater'),
+  providerHint: z.enum(['spaylater', 'tiktok', 'sloan', 'gloan']).default('spaylater'),
   rawText: z.string().max(40000).optional(),
   images: z
     .array(
@@ -572,7 +573,7 @@ scannerRoutes.get('/status', (c) => {
   return c.json({
     visionConfigured: getGeminiApiKey(c.env) !== null,
     model: GEMINI_VISION_MODEL,
-    supportedProviders: ['spaylater', 'sloan', 'gloan'],
+    supportedProviders: ['spaylater', 'tiktok', 'sloan', 'gloan'],
   });
 });
 
@@ -593,7 +594,13 @@ scannerRoutes.post('/parse-bill', async (c) => {
 
   // Fast deterministic text parsing (zero API key required!)
   if (!hasImages && hasText) {
-    const result = parseBillText(rawText, providerHint);
+    let result: ParsedBillResult;
+    try {
+      result = providerHint === 'tiktok' ? readTikTokText(rawText) : parseBillText(rawText, providerHint);
+    } catch (e) {
+      if (e instanceof StatementError) return c.json({ error: e.message }, 422);
+      throw e;
+    }
     return c.json({
       source: 'text-parser',
       visionConfigured: getGeminiApiKey(c.env) !== null,
@@ -615,7 +622,8 @@ scannerRoutes.post('/parse-bill', async (c) => {
   }
 
   const isGLoan = providerHint === 'gloan';
-  const prompt = isGLoan ? GLOAN_PROMPT : BILL_EXTRACTION_PROMPT;
+  const isTikTok = providerHint === 'tiktok';
+  const prompt = isTikTok ? TIKTOK_PROMPT : isGLoan ? GLOAN_PROMPT : BILL_EXTRACTION_PROMPT;
   const inputParts: Array<Record<string, unknown>> = [
     {
       type: 'text',
@@ -646,11 +654,11 @@ scannerRoutes.post('/parse-bill', async (c) => {
         model: GEMINI_VISION_MODEL,
         store: false,
         input: inputParts,
-        ...(isGLoan ? { generation_config: { thinking_level: 'minimal' } } : {}),
+        ...(isGLoan || isTikTok ? { generation_config: { thinking_level: 'minimal' } } : {}),
         response_format: {
           type: 'text',
           mime_type: 'application/json',
-          schema: isGLoan ? GLOAN_SCAN_SCHEMA : BILL_SCAN_RESPONSE_SCHEMA,
+          schema: isTikTok ? TIKTOK_SCHEMA : isGLoan ? GLOAN_SCAN_SCHEMA : BILL_SCAN_RESPONSE_SCHEMA,
         },
       }),
     });
@@ -692,7 +700,9 @@ scannerRoutes.post('/parse-bill', async (c) => {
   try {
     const cleanedJson = outputText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
     const extracted = JSON.parse(cleanedJson) as Record<string, unknown>;
-    const result = normalizeGeminiPayload(extracted, providerHint);
+    const result = isTikTok
+      ? readTikTokStatement(extracted, images?.length ?? 0)
+      : normalizeGeminiPayload(extracted, providerHint);
     if (isGLoan && result.loans.length === 0) {
       return c.json({
         error: 'Could not read a GLoan account. Include the due date, Total Amount Due, Amount Paid and Payment Schedule in the screenshot.',
@@ -704,7 +714,8 @@ scannerRoutes.post('/parse-bill', async (c) => {
       visionConfigured: true,
       result,
     });
-  } catch {
+  } catch (e) {
+    if (e instanceof StatementError) return c.json({ error: e.message }, 422);
     return c.json(
       { error: 'Unable to structure the scanned screenshot. Try Paste Bill Text or retake the screenshot.' },
       502

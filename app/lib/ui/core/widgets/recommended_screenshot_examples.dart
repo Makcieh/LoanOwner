@@ -2,16 +2,41 @@ import 'package:flutter/material.dart';
 import '../theme/loanowner_theme.dart';
 
 /// Crisp, zoom-sharp phone-frame visual examples showing the exact recommended
-/// screenshots to capture for Shopee SPayLater, Shopee SLoan, and GCash GLoan.
+/// screenshots to capture for supported PayLater and loan providers.
 /// Uses safe dummy numbers only (never real user Loan IDs).
 class RecommendedScreenshotExamples extends StatelessWidget {
   const RecommendedScreenshotExamples({super.key, required this.provider});
 
-  final String provider; // spaylater | sloan | gloan
+  final String provider; // spaylater | tiktok | sloan | gloan
 
   @override
   Widget build(BuildContext context) {
     return switch (provider) {
+      'tiktok' => const _PhoneMockupFrame(
+        badge: 'One statement · Up to 4 images',
+        badgeColor: Color(0xFFB40D42),
+        title: 'TikTok PayLater statement',
+        path: 'Open your monthly statement and scroll through All transactions.',
+        appBarColor: Color(0xFF161616),
+        appBarFg: Colors.white,
+        appBarTitle: 'December statement',
+        callouts: [
+          _CalloutChip(ok: true, text: 'First image includes Amount due and Due date'),
+          _CalloutChip(ok: true, text: 'Repeat the last row in the next image'),
+        ],
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _MockCenterAmount(label: 'Amount due', amount: '₱175.00', sub: 'Due date Jan 5, 2027', highlight: true),
+            _MockRow(left: 'Total statement', right: '₱175.00'),
+            _MockRow(left: '[2/6] Desk lamp', right: '₱125.00'),
+            _MockRow(left: '[1/3] Notebook', right: '₱50.00', highlight: true),
+            _MockScrollHint(text: '↓ Next image starts with Notebook'),
+            _MockRow(left: '[1/3] Notebook', right: '₱50.00', highlight: true),
+            _MockRow(left: '[3/6] Pencil case', right: 'Refund'),
+          ],
+        ),
+      ),
       'gloan' => const _GLoanScreenshotExamples(),
       'sloan' => const _SLoanScreenshotExamples(),
       _ => const _SpayLaterScreenshotExamples(),

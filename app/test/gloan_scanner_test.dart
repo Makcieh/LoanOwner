@@ -13,6 +13,16 @@ import 'package:loanowner/ui/core/widgets/bill_screenshot_import_dialog.dart';
 
 class _Picker extends ImagePickerPlatform {
   @override
+  Future<List<XFile>> getMultiImageWithOptions({
+    MultiImagePickerOptions options = const MultiImagePickerOptions(),
+  }) async {
+    return [
+      for (final name in ['first.png', 'second.png'])
+        XFile.fromData(MockClient.pngResponse().bodyBytes, name: name),
+    ];
+  }
+
+  @override
   Future<XFile?> getImageFromSource({
     required ImageSource source,
     ImagePickerOptions options = const ImagePickerOptions(),
@@ -85,6 +95,94 @@ void main() {
     await tap('Review text');
     expect(find.textContaining('No loan or bill found'), findsOneWidget);
     expect(find.byType(TextField), findsOneWidget);
+  });
+
+  test('TikTok pasted text keeps amount due, installment progress and excludes refunds', () async {
+    final ctrl = LoanOwnerController();
+    const page = 'Amount due ₱140.75\nDue date Jan 5, 2027\nTotal statement ₱141.30\n'
+        'Statement period: Nov 20, 2026 - Dec 19, 2026\n'
+        '[2/6]Blue notebook ₱41.25\nOct 5\n[3/6] Pen set ₱100.05\nSep 1\n'
+        '[3/6]Desk lamp ₱61.00\nSep 1\nRefund\nRepay';
+    final result = await ctrl.scanBill(providerHint: 'tiktok', rawText: '$page\n$page');
+    expect(result.bills.single.billAmount, 140.75);
+    expect(result.bills.single.billMonth, '2027-01');
+    expect(result.itemsMonthlySum, 141.30);
+    expect(result.items.map((i) => i.paidInstallments), [1, 2]);
+    expect(result.warnings.join(' '), contains('Refund (1)'));
+    expect(result.warnings.join(' '), contains('141.30'));
+  });
+
+  testWidgets('TikTok multi-select reviews one statement and skips previously imported items', (tester) async {
+    GoogleFonts.config.allowRuntimeFetching = false;
+    tester.view.physicalSize = const Size(375, 750);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final original = ImagePickerPlatform.instance;
+    addTearDown(() => ImagePickerPlatform.instance = original);
+    ImagePickerPlatform.instance = _Picker();
+    final client = MockClient((request) async {
+      final payload = jsonDecode(request.body);
+      expect(payload['providerHint'], 'tiktok');
+      expect(payload['images'], hasLength(2));
+      return http.Response(jsonEncode({
+        'result': {
+          'provider': 'tiktok',
+          'billingDay': 5,
+          'statementBillMonth': '2027-01',
+          'items': [
+            {'name': 'Notebook', 'dueDate': '2027-01-05', 'monthlyAmount': 60, 'currentInstallment': 2, 'totalInstallments': 3},
+          ],
+          'bills': [
+            {'billMonth': '2027-01', 'dueDate': '2027-01-05', 'billAmount': 59.45},
+          ],
+          'warnings': ['Excluded rows marked Refund (2).'],
+        },
+      }), 200);
+    });
+    final ctrl = _ScannerController(CloudflareApiClient(baseUrl: 'https://loanowner.test', httpClient: client));
+    await tester.pumpWidget(
+      LoanOwnerScope(
+        controller: ctrl,
+        child: MaterialApp(
+          home: Scaffold(body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showBillScreenshotImportDialog(context, initialProvider: 'tiktok',
+                  targetLand: ctrl.payLaterHub('TikTok')),
+              child: const Text('Open'),
+            ),
+          )),
+        ),
+      ),
+    );
+    Future<void> tap(String label) async {
+      final button = find.text(label).last;
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    for (var i = 0; i < 2; i++) {
+      await tap('Open');
+      expect(find.text('TikTok PayLater'), findsOneWidget);
+      await tap('Choose screenshots');
+      expect(find.text('Screenshots (2/4)'), findsOneWidget);
+      await tap('Scan 2 screenshots');
+      expect(find.text('Notebook'), findsOneWidget);
+      expect(find.textContaining('Refund (2)'), findsOneWidget);
+      if (i == 1) expect(find.textContaining('Skipped 1 matching'), findsOneWidget);
+      await tap(i == 0 ? 'Import 1 item & 1 bill' : 'Import 0 items & 1 bill');
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      final hub = ctrl.payLaterHub('TikTok')!;
+      expect(hub.products, hasLength(1));
+      expect(hub.bills, hasLength(2));
+      expect(hub.totalAmount, 119.45);
+      expect(hub.owners.single.shareAmount, 119.45);
+      expect(unpaidBillShares(hub, hub.bills.first, const []).values.single, 59.45);
+      expect(ctrl.payLaterHub('Shopee'), isNull);
+    }
   });
 
   testWidgets('GLoan upload can be cancelled, time out and retry without reselecting', (tester) async {

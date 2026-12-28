@@ -155,7 +155,7 @@ void main() {
       expect(find.text('SPayLater monthly due day'), findsOneWidget);
       await tap('TikTok');
       expect(find.text('SPayLater monthly due day'), findsNothing);
-      expect(find.text('Scan / Import Bill'), findsNothing);
+      expect(find.text('Scan / Import Bill'), findsOneWidget);
       expect(find.textContaining('Statement generated'), findsNothing);
       await tester.enterText(find.widgetWithText(TextField, '3000.00'), '900');
       await tester.pumpAndSettle();
@@ -166,6 +166,7 @@ void main() {
       expect(tiktok.defaultPaymentMethod, 'GCash');
       expect(tiktok.bills.first.billMonth, tiktok.dueDate.substring(0, 7));
       await tap('Other');
+      expect(find.text('Scan / Import Bill'), findsNothing);
       await tap('Claim & Plant Land');
       expect(ctrl.lands, hasLength(1));
       expect(find.textContaining('Enter another provider'), findsOneWidget);
@@ -178,7 +179,7 @@ void main() {
       expect(find.text('Add to TikTok PayLater Hub'), findsOneWidget);
       await pumpRoute(tester, route: '/lands/${tiktok.id}', viewport: mobileSize, controller: ctrl);
       expect(find.text('TikTok PayLater Plan & Bills'), findsOneWidget);
-      expect(find.text('Scan Bill'), findsNothing);
+      expect(find.text('Scan Bill'), findsWidgets);
       expect(find.text('All paid'), findsWidgets);
       expect(find.textContaining('Next statement ready'), findsNothing);
     });

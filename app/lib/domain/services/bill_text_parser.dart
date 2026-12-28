@@ -472,11 +472,82 @@ class BillTextParser {
     return loans;
   }
 
+  static ScannedBillResult _tikTok(String text) {
+    RegExp pattern(String p) => RegExp(p, caseSensitive: false);
+    final dates = pattern(r'Due date\s*:?\s*([A-Za-z]+ \d{1,2},? \d{4}|\d{4}-\d{2}-\d{2})')
+        .allMatches(text).map((m) => _parseHumanDate(m[1]!)).toSet();
+    Set<double> amounts(String label) => pattern(label + r'\s*:?\s*(?:₱|PHP|P)?\s*([\d,]+(?:\.\d{2})?)')
+        .allMatches(text).map((m) => parsePesos(m[1]!)).toSet();
+    final due = dates.firstOrNull;
+    final amountsDue = amounts('Amount due');
+    final totals = amounts('Total statement');
+    if (due == null || dates.length != 1 || amountsDue.length != 1 || amountsDue.first <= 0 ||
+        totals.length > 1 || DateTime.tryParse(due)?.toIso8601String().substring(0, 10) != due) {
+      return const ScannedBillResult(provider: 'tiktok', billingDay: 1, items: [], bills: [],
+          itemsMonthlySum: 0, billsTotalUnpaid: 0);
+    }
+    final amount = amountsDue.first;
+    final cycle = pattern(r'Statement period\s*:?\s*([^\n]{1,60})').firstMatch(text)?[1]?.trim() ?? '';
+    final month = due.substring(0, 7);
+    final price = pattern(r'(?:₱|PHP|P)\s*([\d,]+\.\d{2})');
+    final tag = RegExp(r'\[\s*(\d+)\s*/\s*(\d+)\s*\]');
+    final records = <({ScannedBillItem item, String key, bool refund})>[];
+    final warnings = <String>[];
+    var overlaps = 0;
+    for (final page in text.split(RegExp(r'(?=^[ \t]*Amount due\b)|\f', multiLine: true, caseSensitive: false))) {
+      final previous = {for (var n = 0; n < records.length; n++) n};
+      final matches = tag.allMatches(page).toList();
+      for (var n = 0; n < matches.length; n++) {
+        final m = matches[n];
+        final body = page.substring(m.end, n + 1 == matches.length ? page.length : matches[n + 1].start);
+        final current = int.tryParse(m[1]!) ?? 0;
+        final total = int.tryParse(m[2]!) ?? 0;
+        final monthly = parsePesos(price.firstMatch(body)?[1] ?? '');
+        final date = pattern(r'\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\b').firstMatch(body);
+        final name = body.substring(0, date?.start).replaceFirst(price, '').split(pattern('Refund|Repay'))
+            .first.replaceAll(RegExp(r'\s+'), ' ').trim();
+        if (name.isEmpty || current < 1 || total < current || total > 120 || monthly <= 0) continue;
+        final item = ScannedBillItem(
+          name: name.substring(0, math.min(name.length, 120)), currentInstallment: current, totalInstallments: total,
+          paidInstallments: current - 1, monthlyAmount: monthly, remainingAmount: roundPesos(monthly * (total - current + 1)),
+          itemType: 'product', dueDate: due,
+        );
+        final key = [name, date?[0], current, total, monthly].join('|').toLowerCase();
+        final refund = pattern(r'\bRefund\b').hasMatch(body);
+        final index = previous.where((i) => records[i].key == key).firstOrNull;
+        if (index == null) {
+          records.add((item: item, key: key, refund: refund));
+        } else {
+          previous.remove(index);
+          overlaps++;
+          if (refund) records[index] = (item: item, key: key, refund: true);
+        }
+      }
+    }
+    final items = [for (final row in records) if (!row.refund) row.item];
+    if (overlaps > 0) warnings.add('Merged overlapping rows ($overlaps). Check similar purchases before importing.');
+    if (items.length < records.length) warnings.add('Excluded rows marked Refund (${records.length - items.length}).');
+    if (totals.isNotEmpty && totals.first != amount) {
+      warnings.add('Total statement is ${formatPeso(totals.first, alwaysShowCentavos: true)}. The bill uses Amount due.');
+    }
+    final sum = roundPesos(items.fold<double>(0, (s, i) => s + i.monthlyAmount));
+    if (sum != (totals.firstOrNull ?? amount)) warnings.add('Items differ from the statement. Check for missing or repeated orders.');
+    return ScannedBillResult(
+      provider: 'tiktok', statementDueDate: due, statementBillMonth: month, statementCycleLabel: cycle,
+      billingDay: int.parse(due.substring(8)), declaredBillAmount: amount, items: items, itemsMonthlySum: sum,
+      billsTotalUnpaid: amount, warnings: warnings,
+      bills: [ScannedMonthlyBill(billMonth: month, monthLabel: InstallmentCalculator.formatBillMonthLabel(month),
+          dueDate: due, cycleLabel: cycle, billAmount: amount,
+          status: due.compareTo(InstallmentCalculator.toIsoDate(DateTime.now())) < 0 ? 'overdue' : 'unpaid')],
+    );
+  }
+
   static ScannedBillResult parse(
     String rawText, {
     String providerHint = 'spaylater',
   }) {
     final text = rawText.replaceAll('\r\n', '\n');
+    if (providerHint == 'tiktok') return _tikTok(text);
     final lines = text
         .split('\n')
         .map((l) => l.trim())

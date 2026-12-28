@@ -664,7 +664,7 @@ class DemoWorldStore {
       );
     }
 
-    if (resolvedPlanType == 'spaylater' && normalizedProducts.isEmpty) {
+    if (resolvedPlanType == 'spaylater' && normalizedProducts.isEmpty && bills.isEmpty) {
       normalizedProducts = [
         _normalizeProduct(
           LandProduct(
@@ -948,17 +948,18 @@ class DemoWorldStore {
       return lastImported ?? lands.last;
     }
 
-    final isSpayLater = provider == 'spaylater';
-    final planType = isSpayLater ? 'spaylater' : 'loan';
-    final structureType = isSpayLater ? 'spaylater' : (provider == 'gloan' ? 'hotel' : 'farm');
+    final isTikTok = provider == 'tiktok';
+    final lender = isTikTok ? PayLaterProvider.tiktok : provider == 'spaylater' ? PayLaterProvider.shopee : '';
+    final planType = lender.isNotEmpty ? 'spaylater' : 'loan';
+    final structureType = lender.isNotEmpty ? 'spaylater' : (provider == 'gloan' ? 'hotel' : 'farm');
     final nowIso = DateTime.now().toUtc().toIso8601String();
 
     var idx = landId != null ? lands.indexWhere((l) => l.id == landId) : -1;
-    if (idx >= 0 && ((isSpayLater && !lands[idx].isSpayLater) || (!isSpayLater && lands[idx].isPayLater))) {
+    if (idx >= 0 && lands[idx].payLaterProvider != lender) {
       throw StateError('This import does not match the selected PayLater provider.');
     }
-    if (idx == -1 && isSpayLater) {
-      idx = lands.indexWhere((l) => l.isSpayLater);
+    if (idx == -1 && lender.isNotEmpty) {
+      idx = lands.indexWhere((l) => l.payLaterProvider == lender);
     }
 
     final sortedBills = List<MonthlyBill>.from(bills)
@@ -1004,10 +1005,11 @@ class DemoWorldStore {
       );
       final name = landName?.trim().isNotEmpty == true
           ? landName!.trim()
-          : (isSpayLater ? 'SPayLater Hub' : provider == 'gloan' ? 'GLoan' : 'SLoan');
+          : (isTikTok ? 'TikTok PayLater Hub' : provider == 'spaylater' ? 'SPayLater Hub' : provider == 'gloan' ? 'GLoan' : 'SLoan');
       return createLand(
         name: name,
-        purpose: isSpayLater ? 'Shopee SPayLater Bills' : '$name Installments',
+        lenderName: lender,
+        purpose: isTikTok ? 'TikTok PayLater Bills' : provider == 'spaylater' ? 'Shopee SPayLater Bills' : '$name Installments',
         category: 'my_lands',
         planType: planType,
         structureType: structureType,
@@ -1023,17 +1025,18 @@ class DemoWorldStore {
     }
 
     final existing = lands[idx];
-    final nextProducts = replaceExisting && normalizedItems.isNotEmpty
+    final nextProducts = replaceExisting && !isTikTok && normalizedItems.isNotEmpty
         ? normalizedItems
         : [...existing.products, ...normalizedItems];
     final billMap = <String, MonthlyBill>{};
-    if (!replaceExisting || normalizedBills.isEmpty) {
+    if (isTikTok || !replaceExisting || normalizedBills.isEmpty) {
       for (final b in existing.bills.where((b) => !b.isProjectedOnly)) {
         billMap[b.billMonth] = b;
       }
     }
     for (final b in normalizedBills) {
       final prev = billMap[b.billMonth];
+      if (isTikTok && prev != null && (prev.paidAmount > 0 || prev.isPaid)) continue;
       billMap[b.billMonth] = prev == null
           ? b
           : b.copyWith(
@@ -1465,7 +1468,9 @@ class DemoWorldStore {
     if (useBillsTotals) {
       final assignedSoFar = roundPesos(shareByCaretaker.values.fold<double>(0.0, (s, v) => s + v));
       final delta = roundPesos(nextTotal - assignedSoFar);
-      if (delta > 0.009) {
+      if (land.isTikTokPayLater && shareByCaretaker.length == 1 && shareByCaretaker.containsKey(self.id)) {
+        shareByCaretaker[self.id] = nextTotal;
+      } else if (delta > 0.009) {
         shareByCaretaker[self.id] = roundPesos((shareByCaretaker[self.id] ?? 0.0) + delta);
       }
     }

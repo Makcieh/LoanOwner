@@ -51,7 +51,7 @@ export interface ParsedLoanSummary {
 }
 
 export interface ParsedBillResult {
-  provider: 'spaylater' | 'sloan' | 'gloan';
+  provider: 'spaylater' | 'tiktok' | 'sloan' | 'gloan';
   billingDay: number;
   statementBillMonth: string | null;
   statementDueDate: string | null;

@@ -1086,7 +1086,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                   ),
                 ],
               ],
-              if (_planType == 'loan' || _isShopee) ...[
+              if (_planType == 'loan' || (_planType == 'spaylater' && _providerIndex != 2)) ...[
                 const SizedBox(height: 12),
                 Container(
                   padding: const EdgeInsets.all(12),
@@ -1104,7 +1104,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              _isShopee ? 'Import from Shopee SPayLater' : 'Import from Shopee or GCash',
+                              _planType == 'spaylater' ? 'Import from $_providerLabel' : 'Import from Shopee or GCash',
                               style: tt.titleSmall,
                             ),
                           ),
@@ -1112,7 +1112,9 @@ class _CreateLandViewState extends State<CreateLandView> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Choose a screenshot or paste your bill text. Review the amounts and due dates before saving.',
+                        _planType == 'spaylater' && !_isShopee
+                            ? 'Choose up to four overlapping screenshots of one statement. Check the items and refunds before saving.'
+                            : 'Choose a screenshot or paste your bill text. Review the amounts and due dates before saving.',
                         style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                       ),
                       const SizedBox(height: 10),
@@ -1126,7 +1128,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                                 context,
                                 targetLand: existingHub,
                                 initialProvider: _planType == 'spaylater'
-                                    ? 'spaylater'
+                                    ? (_isShopee ? 'spaylater' : 'tiktok')
                                     : _selectedPreset == 'GLoan'
                                         ? 'gloan'
                                         : 'sloan',
@@ -1149,7 +1151,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                                 context,
                                 targetLand: existingHub,
                                 initialProvider: _planType == 'spaylater'
-                                    ? 'spaylater'
+                                    ? (_isShopee ? 'spaylater' : 'tiktok')
                                     : _selectedPreset == 'GLoan'
                                         ? 'gloan'
                                         : 'sloan',

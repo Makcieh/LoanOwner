@@ -11,7 +11,7 @@ import '../utils/formatters.dart';
 import 'loan_owner_field.dart';
 import 'recommended_screenshot_examples.dart';
 
-/// Opens the guided Screenshot & Bill Text Importer for SPayLater, SLoan, and GLoan.
+/// Opens the guided Screenshot & Bill Text Importer for PayLater, SLoan, and GLoan.
 /// Returns the updated/created [LandPlot] if imported, or `null` if dismissed.
 Future<LandPlot?> showBillScreenshotImportDialog(
   BuildContext context, {
@@ -65,6 +65,10 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
   bool? _visionAvailable;
   bool get _scanning => _activeScan != null;
   bool _importing = false;
+  bool get _isTikTok => _provider == 'tiktok';
+  int get _maxScreenshots => _isTikTok ? 4 : 3;
+  int _alreadyListed = 0;
+  bool _hasRecordedPayment = false;
   bool _replaceExisting = false;
   String? _error;
 
@@ -77,9 +81,8 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
   void initState() {
     super.initState();
     _tabIndex = widget.initialTab.clamp(0, 2);
-    _provider = widget.targetLand?.isSpayLater == true || !_providers.containsKey(widget.initialProvider)
-        ? 'spaylater'
-        : widget.initialProvider;
+    _provider = widget.targetLand?.billScanProvider ??
+        (_providers.containsKey(widget.initialProvider) ? widget.initialProvider : 'spaylater');
     _landNameController.text = widget.targetLand?.name ?? _defaultLandName;
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkVisionStatus());
   }
@@ -103,38 +106,51 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
   }
 
   Future<void> _pickScreenshot() async {
-    if (_screenshots.length >= 3) {
-      _showError('You can attach up to 3 screenshots per scan.');
-      return;
-    }
+    final slots = _maxScreenshots - _screenshots.length;
+    if (slots <= 0) return;
+    final provider = _provider;
     try {
-      final file = await _picker.pickImage(
-        source: ImageSource.gallery,
-        imageQuality: 90,
-        maxWidth: _provider == 'gloan' ? 1440 : null,
-      );
-      if (file == null) return;
-      final bytes = await file.readAsBytes();
-      if (!mounted) return;
-      // The picker can re-encode an image without changing its original name.
-      final mime = switch (bytes) {
-        [0x89, 0x50, 0x4e, 0x47, ...] => 'image/png',
-        [0xff, 0xd8, 0xff, ...] => 'image/jpeg',
-        [82, 73, 70, 70, _, _, _, _, 87, 69, 66, 80, ...] => 'image/webp',
-        _ => null,
-      };
-      if (mime == null) {
-        _showError('Choose a PNG, JPG, or WebP screenshot.');
+      final List<XFile> files;
+      if (_isTikTok && slots > 1) {
+        files = await _picker.pickMultiImage(imageQuality: 90, maxWidth: 1440, limit: slots);
+      } else {
+        final file = await _picker.pickImage(
+          source: ImageSource.gallery,
+          imageQuality: 90,
+          maxWidth: _provider == 'gloan' || _isTikTok ? 1440 : null,
+        );
+        files = [?file];
+      }
+      if (!mounted || provider != _provider || files.isEmpty) return;
+      if (files.length > slots) {
+        _showError('Select up to $slots more screenshots for this statement.');
         return;
       }
-      // The Worker accepts up to 12 million base64 characters per image.
-      if (bytes.length > 9000000) {
-        _showError('This screenshot exceeds 9 MB. Crop it or split it into smaller screenshots.');
-        return;
+      final picked = <_PickedScreenshot>[];
+      for (final file in files) {
+        final bytes = await file.readAsBytes();
+        if (!mounted || provider != _provider) return;
+        // The picker can re-encode an image without changing its original name.
+        final mime = switch (bytes) {
+          [0x89, 0x50, 0x4e, 0x47, ...] => 'image/png',
+          [0xff, 0xd8, 0xff, ...] => 'image/jpeg',
+          [82, 73, 70, 70, _, _, _, _, 87, 69, 66, 80, ...] => 'image/webp',
+          _ => null,
+        };
+        if (mime == null) {
+          _showError('Choose a PNG, JPG, or WebP screenshot.');
+          return;
+        }
+        // The Worker accepts up to 12 million base64 characters per image.
+        if (bytes.length > 9000000) {
+          _showError('This screenshot exceeds 9 MB. Crop it or split it into smaller screenshots.');
+          return;
+        }
+        picked.add(_PickedScreenshot(name: file.name, bytes: bytes, mimeType: mime));
       }
       setState(() {
         _error = null;
-        _screenshots.add(_PickedScreenshot(name: file.name, bytes: bytes, mimeType: mime));
+        _screenshots.addAll(picked);
       });
     } catch (e) {
       if (!mounted) return;
@@ -170,8 +186,14 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
             : const [],
       );
       if (!mounted || scan.isCompleted) return;
+      if ((_isTikTok || result.provider == 'tiktok') && result.provider != _provider) {
+        _showError('This statement does not match the selected provider.');
+        return;
+      }
       if (result.items.isEmpty && result.bills.isEmpty && result.loans.isEmpty) {
-        _showError('No loan or bill found. Include the due date, amounts and payment schedule.');
+        _showError(_isTikTok
+            ? 'Check that this is one statement and includes Amount due and the full Due date.'
+            : 'No loan or bill found. Include the due date, amounts and payment schedule.');
         return;
       }
       if (_scroll.hasClients) _scroll.jumpTo(0);
@@ -181,10 +203,24 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
             _landNameController.text.trim().isEmpty || _landNameController.text == _defaultLandName;
         _scanned = result;
         _provider = result.provider;
-        _reviewItems = result.items.map((i) => i.copyWith(caretakerId: selfId)).toList();
+        _alreadyListed = 0;
+        final hub = widget.targetLand ?? controller.payLaterHub(PayLaterProvider.tiktok);
+        final existing = _isTikTok
+            ? hub?.bills.where((b) => b.billMonth == result.statementBillMonth).firstOrNull
+            : null;
+        _hasRecordedPayment = existing != null && (existing.isPaid || existing.paidAmount > 0);
+        final matches = <MonthlyBillItem>[...?existing?.items];
+        _reviewItems = result.items.map((i) {
+          final index = matches.indexWhere((m) => m.name.trim().toLowerCase() == i.name.trim().toLowerCase() &&
+              m.installmentIndex == i.currentInstallment && m.totalInstallments == i.totalInstallments &&
+              m.monthlyAmount == i.monthlyAmount);
+          if (index < 0) return i.copyWith(caretakerId: selfId);
+          _alreadyListed++;
+          return i.copyWith(caretakerId: matches.removeAt(index).caretakerId, selected: false);
+        }).toList();
         // Loan schedules travel with the selected loans. Never import hidden
         // copies as standalone bills when a loan is deselected.
-        _reviewBills = result.loans.isEmpty ? List<ScannedMonthlyBill>.from(result.bills) : [];
+        _reviewBills = result.loans.isEmpty && !_hasRecordedPayment ? List<ScannedMonthlyBill>.from(result.bills) : [];
         _reviewLoans = List<ScannedLoanSummary>.from(result.loans);
         if (widget.targetLand == null && useDefaultName) {
           _landNameController.text = _defaultLandName;
@@ -281,6 +317,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
 
   static const _providers = {
     'spaylater': 'Shopee SPayLater',
+    'tiktok': 'TikTok PayLater',
     'sloan': 'Shopee SLoan',
     'gloan': 'GCash GLoan',
   };
@@ -295,6 +332,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
   }
 
   String get _defaultLandName => switch (_provider) {
+    'tiktok' => 'TikTok PayLater Hub',
     'gloan' => 'GLoan',
     'sloan' => 'SLoan',
     _ => 'SPayLater Hub',
@@ -316,7 +354,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
     final tt = Theme.of(context).textTheme;
     final reviewing = _scanned != null;
     final choosing = !reviewing && !_scanning;
-    final art = _provider == 'spaylater'
+    final art = _isTikTok || _provider == 'spaylater'
         ? landStageAssetPath('spaylater', 3)
         : planetStageAssetPath(_provider, 3);
     final title = reviewing
@@ -542,6 +580,8 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
   }
 
   String get _captureTip => switch (_provider) {
+    'tiktok' =>
+      'Start with Amount due and Due date. Scroll down and overlap one full row between screenshots. Include any Refund labels. Use up to four images of one statement.',
     'gloan' =>
       'Expand “View Breakdown of Charges”. Include the due date, total due, amount paid and payment schedule.',
     'sloan' =>
@@ -632,7 +672,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
                   children: [
                     Icon(Icons.add_photo_alternate_outlined, size: 38, color: cs.primary),
                     const SizedBox(height: 10),
-                    Text('Add up to 3 screenshots', style: tt.titleMedium, textAlign: TextAlign.center),
+                    Text('Add up to $_maxScreenshots screenshots', style: tt.titleMedium, textAlign: TextAlign.center),
                     const SizedBox(height: 4),
                     Text('PNG, JPG or WebP · 9 MB each', style: tt.bodySmall, textAlign: TextAlign.center),
                   ],
@@ -641,7 +681,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
             ),
           )
         else ...[
-          Text('Screenshots (${_screenshots.length}/3)', style: tt.titleMedium),
+          Text('Screenshots (${_screenshots.length}/$_maxScreenshots)', style: tt.titleMedium),
           const SizedBox(height: 4),
           for (final shot in _screenshots)
             ListTile(
@@ -665,7 +705,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
                 icon: const Icon(Icons.delete_outline_rounded),
               ),
             ),
-          if (_screenshots.length < 3)
+          if (_screenshots.length < _maxScreenshots)
             OutlinedButton.icon(
               onPressed: _pickScreenshot,
               icon: const Icon(Icons.add_rounded, size: 18),
@@ -689,6 +729,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
   Widget _buildPasteTextTab(BuildContext context) {
     final tt = Theme.of(context).textTheme;
     final example = switch (_provider) {
+      'tiktok' => 'Amount due ₱125.00\nDue date Jan 5, 2027\nTotal statement ₱125.00\n[2/6] Desk lamp ₱125.00\nOct 9',
       'gloan' =>
         'Loan Due on Dec 29, 2026\nTotal Amount Due ₱314.06\nAmount Paid ₱0.00 out of 2,827.70\nPayment Schedule 0 of 9 paid',
       'sloan' =>
@@ -777,13 +818,27 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
                 ),
               if (selectedBills.isNotEmpty)
                 _ReviewStat(
-                  label: 'Unpaid bills (${selectedBills.where((b) => b.status != 'paid').length})',
+                  label: _isTikTok ? 'Amount due' : 'Unpaid bills (${selectedBills.where((b) => b.status != 'paid').length})',
                   value: formatPeso(selectedBillsTotal, alwaysShowCentavos: true),
                   valueColor: cs.tertiary,
                 ),
             ],
           ),
 
+        if (_isTikTok) ...[
+          const SizedBox(height: 8),
+          Text('Check the amount due and installment rows. Each selected item also adds its remaining installments.',
+              style: tt.bodySmall),
+          if (_hasRecordedPayment)
+            Text('Payments already recorded for this month. Your saved bill and payments will stay unchanged.',
+                style: tt.bodySmall?.copyWith(color: cs.primary)),
+          if (_alreadyListed > 0)
+            Text('Skipped $_alreadyListed matching items already in this hub. Select only new purchases.',
+                style: tt.bodySmall?.copyWith(color: cs.primary)),
+          if (selectedBills.isNotEmpty && selectedItems.isNotEmpty && selectedItemsMonthly != selectedBillsTotal)
+            Text('The item sum differs from the amount due. Check shared amounts before recording payments.',
+                style: tt.bodySmall?.copyWith(color: cs.error)),
+        ],
         if (scanned.warnings.isNotEmpty) ...[
           const SizedBox(height: 10),
           Container(
@@ -817,10 +872,10 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
         ] else if (widget.targetLand == null) ...[
           TextField(
             controller: _landNameController,
-            decoration: const InputDecoration(labelText: 'Land Hub Name', hintText: 'SPayLater Hub'),
+            decoration: InputDecoration(labelText: 'Land Hub Name', hintText: _defaultLandName),
           ),
           const SizedBox(height: 10),
-        ] else ...[
+        ] else if (!_isTikTok) ...[
           CheckboxListTile(
             value: _replaceExisting,
             onChanged: (v) => setState(() => _replaceExisting = v ?? false),
@@ -834,7 +889,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
           ),
         ],
 
-        // Monthly Bills section (only shown when importing SPayLater bills directly)
+        // PayLater statements can include an exact amount due and individual items.
         if (_reviewLoans.isEmpty && _reviewBills.isNotEmpty) ...[
           const SizedBox(height: 8),
           Text('Monthly Bills (${selectedBills.length}/${_reviewBills.length})', style: tt.titleSmall),

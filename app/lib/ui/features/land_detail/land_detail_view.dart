@@ -375,11 +375,7 @@ class _LandDetailViewState extends State<LandDetailView> {
                                         onScanBill: () => showBillScreenshotImportDialog(
                                           context,
                                           targetLand: land,
-                                          initialProvider: land.isPayLater
-                                              ? 'spaylater'
-                                              : land.isGLoanPlanet
-                                                  ? 'gloan'
-                                                  : 'sloan',
+                                          initialProvider: land.billScanProvider,
                                         ),
                                         onAddManualBill: () => showAddMonthlyBillDialog(context, land),
                                       ),
@@ -394,11 +390,7 @@ class _LandDetailViewState extends State<LandDetailView> {
                                       onScanBill: () => showBillScreenshotImportDialog(
                                         context,
                                         targetLand: land,
-                                        initialProvider: land.isPayLater
-                                            ? 'spaylater'
-                                            : land.isGLoanPlanet
-                                                ? 'gloan'
-                                                : 'sloan',
+                                        initialProvider: land.billScanProvider,
                                       ),
                                       onDeleteProduct: (p) =>
                                           _confirmDeleteProduct(controller, land, p),
@@ -447,11 +439,7 @@ class _LandDetailViewState extends State<LandDetailView> {
                                   onScanBill: () => showBillScreenshotImportDialog(
                                     context,
                                     targetLand: land,
-                                    initialProvider: land.isPayLater
-                                        ? 'spaylater'
-                                        : land.isGLoanPlanet
-                                            ? 'gloan'
-                                            : 'sloan',
+                                    initialProvider: land.billScanProvider,
                                   ),
                                   onAddManualBill: () => showAddMonthlyBillDialog(context, land),
                                 ),
@@ -465,11 +453,7 @@ class _LandDetailViewState extends State<LandDetailView> {
                                 onScanBill: () => showBillScreenshotImportDialog(
                                   context,
                                   targetLand: land,
-                                  initialProvider: land.isPayLater
-                                      ? 'spaylater'
-                                      : land.isGLoanPlanet
-                                          ? 'gloan'
-                                          : 'sloan',
+                                  initialProvider: land.billScanProvider,
                                 ),
                                 onDeleteProduct: (p) =>
                                     _confirmDeleteProduct(controller, land, p),

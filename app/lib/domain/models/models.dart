@@ -687,7 +687,9 @@ class LandPlot {
   String get payLaterProvider => isPayLater ? PayLaterProvider.normalize(lenderName) : '';
   String get payLaterLabel => PayLaterProvider.label(payLaterProvider);
   bool get isSpayLater => isPayLater && payLaterProvider == PayLaterProvider.shopee;
-  bool get supportsBillScan => isLoan || isSpayLater;
+  bool get isTikTokPayLater => payLaterProvider == PayLaterProvider.tiktok;
+  bool get supportsBillScan => isLoan || isSpayLater || isTikTokPayLater;
+  String get billScanProvider => isTikTokPayLater ? 'tiktok' : isSpayLater ? 'spaylater' : isGLoanPlanet ? 'gloan' : 'sloan';
   String get defaultPaymentMethod => isSpayLater ? 'ShopeePay' : 'GCash';
   bool get isLoan => !isSavings && !isPayLater;
   String get effectivePlanetType => inferPlanetType(planType, name, planetType);
@@ -1008,7 +1010,12 @@ Map<String, double> unpaidBillShares(LandPlot land, MonthlyBill bill, Iterable<P
   }
   // The Hub attributes unitemized charges to the account holder.
   final carry = cents(bill.billAmount) - amounts.values.fold<int>(0, (sum, v) => sum + v);
-  if (carry > 0 && self != null) amounts[self] = (amounts[self] ?? 0) + carry;
+  if (self != null && land.isTikTokPayLater && amounts.length == 1 && amounts.containsKey(self)) {
+    // Only the account holder is billed. A statement credit can reduce Amount due.
+    amounts[self] = cents(bill.billAmount);
+  } else if (carry > 0 && self != null) {
+    amounts[self] = (amounts[self] ?? 0) + carry;
+  }
   for (final payment in history) {
     if (payment.landId != land.id) continue;
     final matches = payment.billMonth != null

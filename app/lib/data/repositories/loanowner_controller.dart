@@ -530,7 +530,8 @@ class LoanOwnerController extends ChangeNotifier {
     if (_usingLiveApi) {
       try {
         return await _api.parseBillRemote(providerHint: providerHint, rawText: trimmed, cancelScan: cancelScan);
-      } catch (_) {
+      } catch (error) {
+        if (providerHint == 'tiktok' && error is ApiException && error.statusCode == 422) rethrow;
         return BillTextParser.parse(trimmed, providerHint: providerHint);
       }
     }

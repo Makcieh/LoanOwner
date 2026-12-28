@@ -878,7 +878,7 @@ class _PayLaterHubBannerCard extends StatelessWidget {
               onPressed: () => showBillScreenshotImportDialog(
                 context,
                 targetLand: land,
-                initialProvider: 'spaylater',
+                initialProvider: land.billScanProvider,
                 initialTab: 0,
               ),
               icon: const Icon(Icons.document_scanner_outlined, size: 17),

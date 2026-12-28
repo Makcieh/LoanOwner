@@ -295,7 +295,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                   ),
                 ],
               ),
-              if (widget.land.isSpayLater) ...[
+              if (_isPayLater && widget.land.supportsBillScan) ...[
                 const SizedBox(height: 10),
                 Align(
                   alignment: Alignment.centerLeft,
@@ -305,11 +305,11 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                       showBillScreenshotImportDialog(
                         context,
                         targetLand: widget.land,
-                        initialProvider: 'spaylater',
+                        initialProvider: widget.land.billScanProvider,
                       );
                     },
                     icon: const Icon(Icons.document_scanner_outlined, size: 16),
-                    label: const Text('Or import all items from a Bill Details screenshot →'),
+                    label: const Text('Import items from bill screenshots →'),
                   ),
                 ),
               ],

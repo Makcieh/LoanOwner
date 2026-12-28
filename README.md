@@ -44,7 +44,7 @@ To correct an existing loan, open it from its planet, tap **Loan owner**, and ch
 
 Open **Build → PayLater**. Choose **Shopee** for SPayLater, **TikTok** for TikTok PayLater, or **Other** and enter a provider name. Use the same name for future orders. Letter case and extra spaces don’t matter.
 
-Each provider has a separate hub on the **PayLater** tab. Existing SPayLater orders and payments stay in the Shopee hub. For TikTok and other providers, enter your order amount, fees, installment terms and first due date manually. Bills are grouped by the month payment is due. Screenshot and text import for PayLater currently support Shopee only.
+Each provider has a separate hub on the **PayLater** tab. Existing SPayLater orders and payments stay in the Shopee hub. For TikTok and custom providers, bills are grouped by the month payment is due. You can enter orders manually for any provider. Shopee and TikTok also support screenshots and pasted text.
 
 You remain the account owner. Assign individual orders to the people who used your account. These choices affect tracking in LoanOwner only and do not change your account with the lender.
 
@@ -63,10 +63,20 @@ From **Build** or **Create Land**, choose **Scan / Import Bill**. Select the mat
 | GCash GLoan | Expand the loan breakdown. Keep the principal, interest, due date, and installments paid visible in one clear screenshot. |
 | Shopee SLoan | Capture the loan details and repayment schedule for the loan you want to track. |
 | Shopee SPayLater | Include the billing month, item amounts, and installment counts such as `2/12`. |
+| TikTok PayLater | Capture **Amount due**, **Due date**, **Total statement** and the rows under **All transactions**. Include the installment numbers and refund labels. |
 
 **Before uploading**, cover your name, account IDs, phone number, and other personal details. The API sends uploaded screenshots to Google Gemini for text extraction. **Paste text** lets you import without sending an image. When signed in to the hosted app, pasted text may be processed by the LoanOwner API.
 
 Use **Upload** to select your screenshots, then scan. Check the extracted amounts, dates, and installment counts against your statement before saving. If a scan stalls, cancel and retry with a clearer crop, switch to **Paste text**, or enter the details manually.
+
+### Scan a TikTok statement across multiple screenshots
+
+1. Open **Build → PayLater → TikTok → Scan / Import Bill** or **Scan Bill** in your TikTok hub.
+2. Start at the top of one statement. Scroll down for the next screenshot, keeping one complete row visible in both images. You can select up to four screenshots together or add them individually.
+3. Check the review. The scanner matches overlapping rows and excludes transactions marked **Refund**. Check similar purchases and any cut-off rows before importing.
+4. The current bill uses **Amount due**. If **Total statement** differs, review the difference. Selected products also add their remaining installments. Assign owners or clear the product checkboxes to track only the current bill.
+
+On repeat scans, matching installments in your TikTok hub start unchecked. Bills with payments already recorded keep their saved amounts. If your shared items don’t add up to the amount due, verify each person’s share before recording payments.
 
 ## Explore your world
 
