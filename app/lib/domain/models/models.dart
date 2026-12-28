@@ -569,6 +569,28 @@ LandPlot? matchingLoan(Iterable<LandPlot> lands, ScannedLoanSummary loan, {Strin
       (l.effectivePrincipal - loan.principalAmount).abs() < 1).firstOrNull;
 }
 
+/// The stored plan code remains 'spaylater' for compatibility. Empty lender
+/// names belong to Shopee hubs created before other providers were supported.
+abstract final class PayLaterProvider {
+  static const shopee = 'Shopee';
+  static const tiktok = 'TikTok';
+
+  static String normalize(String name) {
+    final clean = name.trim().replaceAll(RegExp(r'\s+'), ' ');
+    return switch (clean.toLowerCase().replaceAll(' ', '')) {
+      '' || 'shopee' || 'spaylater' || 'shopeespaylater' || 'shopeepaylater' => shopee,
+      'tiktok' || 'tiktokpaylater' => tiktok,
+      _ => clean,
+    };
+  }
+
+  static String label(String provider) {
+    if (provider == shopee) return 'SPayLater';
+    if (provider.isEmpty) return 'PayLater';
+    return provider.toLowerCase().endsWith('paylater') ? provider : '$provider PayLater';
+  }
+}
+
 class LandPlot {
   const LandPlot({
     required this.id,
@@ -661,8 +683,13 @@ class LandPlot {
   final List<MonthlyBill> bills;
 
   bool get isSavings => planType == 'savings' || category == 'savings';
-  bool get isSpayLater => planType == 'spaylater';
-  bool get isLoan => !isSavings && !isSpayLater;
+  bool get isPayLater => planType == 'spaylater';
+  String get payLaterProvider => isPayLater ? PayLaterProvider.normalize(lenderName) : '';
+  String get payLaterLabel => PayLaterProvider.label(payLaterProvider);
+  bool get isSpayLater => isPayLater && payLaterProvider == PayLaterProvider.shopee;
+  bool get supportsBillScan => isLoan || isSpayLater;
+  String get defaultPaymentMethod => isSpayLater ? 'ShopeePay' : 'GCash';
+  bool get isLoan => !isSavings && !isPayLater;
   String get effectivePlanetType => inferPlanetType(planType, name, planetType);
   bool get isOnPlanet => effectivePlanetType.isNotEmpty;
   bool get isSLoanPlanet => effectivePlanetType == 'sloan';
@@ -696,6 +723,7 @@ class LandPlot {
       : roundPesos(math.max(0.0, totalAmount - effectivePrincipal - addedFeeAmount));
 
   List<InstallmentScheduleEntry> get schedule => InstallmentCalculator.buildSchedule(
+        usesShopeeBilling: isSpayLater,
         planType: planType,
         totalAmount: totalAmount,
         paidAmount: paidAmount,
@@ -780,7 +808,8 @@ class LandPlot {
     final resolvedDueLabel = nextIsSavings && stageInfo.percent >= 100
         ? 'Goal'
         : nextIsSavings && nextMonthly == 0 ? 'Anytime' : dueDateLabel ?? this.dueDateLabel;
-    final resolvedStmt = nextPlanType == 'spaylater'
+    final resolvedStmt = nextPlanType == 'spaylater' &&
+        PayLaterProvider.normalize(lenderName ?? this.lenderName) == PayLaterProvider.shopee
         ? (statementDate ??
             InstallmentCalculator.toIsoDate(
               InstallmentCalculator.subtractDays(
@@ -967,8 +996,8 @@ class LandPlot {
 /// Unpaid installment amounts for one SPayLater statement, in exact centavos.
 Map<String, double> unpaidBillShares(LandPlot land, MonthlyBill bill, Iterable<PaymentRecord> history) {
   int cents(double value) => (value * 100).round();
-  if (!land.isSpayLater || bill.isPaid || bill.remainingAmount <= 0 || bill.remainingAmount > land.remainingAmount) {
-    throw StateError('This bill is no longer payable. Refresh the SPayLater Hub.');
+  if (!land.isPayLater || bill.isPaid || bill.remainingAmount <= 0 || bill.remainingAmount > land.remainingAmount) {
+    throw StateError('This bill is no longer payable. Refresh the PayLater hub.');
   }
   final self = land.owners.where((o) => o.isSelf).firstOrNull?.caretakerId;
   final amounts = <String, int>{};

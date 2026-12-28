@@ -71,7 +71,11 @@ class LoanOwnerController extends ChangeNotifier {
   UserProfile get user => _user;
   PortfolioSummary get summary => _summary;
   List<LandPlot> get lands => List.unmodifiable(_lands);
-  LandPlot? get spayLaterHub => _lands.where((l) => l.isSpayLater).firstOrNull;
+  LandPlot? payLaterHub(String provider) {
+    if (provider.trim().isEmpty) return null;
+    final key = PayLaterProvider.normalize(provider).toLowerCase();
+    return _lands.where((l) => l.isPayLater && l.payLaterProvider.toLowerCase() == key).firstOrNull;
+  }
   List<PlanetSummary> get planets {
     final out = <PlanetSummary>[];
     for (final pt in const ['sloan', 'gloan']) {

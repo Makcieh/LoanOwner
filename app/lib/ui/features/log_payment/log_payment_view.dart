@@ -114,7 +114,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
 
     if (!_initializedMethod) {
       _initializedMethod = true;
-      _selectedMethod = selectedLand.isSpayLater ? 'ShopeePay' : 'GCash';
+      _selectedMethod = selectedLand.defaultPaymentMethod;
     }
 
     final projectedPaid = roundPesos(
@@ -431,7 +431,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                             if (_selectedLandId != land.id) _selectedCaretakerId = null;
                             _selectedLandId = land.id;
                             _loggedSuccess = false;
-                            _selectedMethod = land.isSpayLater ? 'ShopeePay' : _selectedMethod;
+                            _selectedMethod = land.defaultPaymentMethod;
                             if (land.monthlyDue > 0 && land.remainingAmount > 0) {
                               _amountController.text = formatPesoInput(
                                 math.min(land.monthlyDue, land.remainingAmount),
@@ -578,7 +578,7 @@ class _LogPaymentViewState extends State<LogPaymentView> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(selectedLand.isSavings ? 'Who deposited?' : 'Who made this payment?', style: tt.labelLarge),
-                  if (selectedLand.isSpayLater) AllPaidButton(
+                  if (selectedLand.isPayLater) AllPaidButton(
                     land: selectedLand,
                     method: _selectedMethod,
                     enabled: !_submitting,

@@ -60,7 +60,7 @@ class _MonthlyBillsCardState extends State<MonthlyBillsCard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      widget.land.isSpayLater ? 'My Bills' : 'Monthly Repayment Details',
+                      widget.land.isPayLater ? 'My Bills' : 'Monthly Repayment Details',
                       style: tt.titleLarge,
                     ),
                     Text(
@@ -85,7 +85,7 @@ class _MonthlyBillsCardState extends State<MonthlyBillsCard> {
                       icon: const Icon(Icons.add, size: 15),
                       label: const Text('Add Bill'),
                     ),
-                    FilledButton.tonalIcon(
+                    if (widget.land.supportsBillScan) FilledButton.tonalIcon(
                       onPressed: widget.onScanBill,
                       style: FilledButton.styleFrom(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -130,7 +130,7 @@ class _MonthlyBillsCardState extends State<MonthlyBillsCard> {
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Center(
                   child: Text(
-                    'No unpaid monthly bills. Add orders or scan a SPayLater bill to build your monthly schedule.',
+                    'No unpaid monthly bills. Add a bill to update your schedule.',
                     textAlign: TextAlign.center,
                     style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                   ),
@@ -384,7 +384,7 @@ class _MonthlyBillDetailSheetState extends State<_MonthlyBillDetailSheet> {
   @override
   void initState() {
     super.initState();
-    _method = widget.land.isSpayLater ? 'ShopeePay' : 'GCash';
+    _method = widget.land.defaultPaymentMethod;
     _payerId = widget.land.defaultPayerId;
   }
 
@@ -689,7 +689,7 @@ class _MonthlyBillDetailSheetState extends State<_MonthlyBillDetailSheet> {
                             : 'Pay ${bill.monthLabel} Bill (${formatPeso(bill.remainingAmount, alwaysShowCentavos: true)})',
                       ),
                     ),
-                    if (widget.land.isSpayLater && widget.land.owners.length > 1 &&
+                    if (widget.land.isPayLater && widget.land.owners.length > 1 &&
                         widget.land.bills.where((b) => !b.isPaid).firstOrNull?.billMonth == bill.billMonth)
                       AllPaidButton(
                         land: widget.land,
@@ -737,9 +737,11 @@ class _AddMonthlyBillDialogState extends State<_AddMonthlyBillDialog> {
   void initState() {
     super.initState();
     final now = DateTime.now();
-    _dueDate = DateTime(now.year, now.month, widget.land.billingDay.clamp(1, 28));
-    _cycleController.text =
-        InstallmentCalculator.defaultCycleLabelForDueDate(InstallmentCalculator.toIsoDate(_dueDate));
+    _dueDate = InstallmentCalculator.addMonthsClamped(now, 0, widget.land.billingDay);
+    if (widget.land.isSpayLater) {
+      _cycleController.text =
+          InstallmentCalculator.defaultCycleLabelForDueDate(InstallmentCalculator.toIsoDate(_dueDate));
+    }
   }
 
   @override
@@ -761,7 +763,9 @@ class _AddMonthlyBillDialogState extends State<_AddMonthlyBillDialog> {
     setState(() {
       _dueDate = picked;
       final iso = InstallmentCalculator.toIsoDate(picked);
-      _cycleController.text = InstallmentCalculator.defaultCycleLabelForDueDate(iso);
+      if (widget.land.isSpayLater) {
+        _cycleController.text = InstallmentCalculator.defaultCycleLabelForDueDate(iso);
+      }
       final today = DateTime.now();
       if (picked.isBefore(DateTime(today.year, today.month, today.day))) {
         _status = 'overdue';

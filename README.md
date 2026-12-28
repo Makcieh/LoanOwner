@@ -40,11 +40,17 @@ If a friend uses your SLoan or GLoan account, choose **Loan owner** when you cre
 
 To correct an existing loan, open it from its planet, tap **Loan owner**, and choose **Save owner**. The full balance and progress move to that person. Repeated imports keep the saved assignment unless you change it. The original payer stays on each payment record. Use **Pay** to choose a different payer when you cover an installment.
 
-For **SPayLater**, you remain the account owner. Assign individual orders to the people who used your account. These choices affect tracking in LoanOwner only and do not change your account with the lender.
+## Choose a PayLater provider
 
-## Record a shared SPayLater bill
+Open **Build → PayLater**. Choose **Shopee** for SPayLater, **TikTok** for TikTok PayLater, or **Other** and enter a provider name. Use the same name for future orders. Letter case and extra spaces don’t matter.
 
-In **SPayLater Hub**, choose **All paid** beside **Who paid?**. Check the month, each person's unpaid share, and the total. Tap **Confirm all paid** to record everyone's contributions for the earliest unpaid bill. Later installments stay open.
+Each provider has a separate hub on the **PayLater** tab. Existing SPayLater orders and payments stay in the Shopee hub. For TikTok and other providers, enter your order amount, fees, installment terms and first due date manually. Bills are grouped by the month payment is due. Screenshot and text import for PayLater currently support Shopee only.
+
+You remain the account owner. Assign individual orders to the people who used your account. These choices affect tracking in LoanOwner only and do not change your account with the lender.
+
+## Record a shared PayLater bill
+
+Open the provider’s hub and choose **All paid** beside **Who paid?**. Check the month, each person's unpaid share, and the total. Tap **Confirm all paid** to record everyone's contributions for the earliest unpaid bill. Later installments stay open.
 
 The Hub saves a separate history entry for each person. Removing one entry reopens that person's share. If older payments or imported amounts don’t match the item breakdown, check the bill and record payments individually.
 
@@ -65,7 +71,7 @@ Use **Upload** to select your screenshots, then scan. Check the extracted amount
 ## Explore your world
 
 - **Shared goals** let you assign contributions to different owners and review who paid each installment.
-- **SPayLater Hub** groups orders into monthly bills. **SLoan** and **GLoan** each have a planet where you can review individual loans.
+- **PayLater hubs** group orders into monthly bills by provider. **SLoan** and **GLoan** each have a planet where you can review individual loans.
 - **Payoff Quests** award XP for milestones. Spend it on caretakers and landmarks in **World Upgrades**.
 - **Light Orchard** and **Dark Orchard** are available from the account menu or desktop sidebar.
 

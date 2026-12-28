@@ -34,7 +34,7 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
   @override
   void initState() {
     super.initState();
-    _selectedMethod = widget.land.isSpayLater ? 'ShopeePay' : 'GCash';
+    _selectedMethod = widget.land.defaultPaymentMethod;
     _selectedPayerId = widget.land.defaultPayerId;
     final defaultAmt = widget.land.nextInstallmentDue;
     _amountController = TextEditingController(
@@ -147,14 +147,14 @@ class _QuickPaymentDialogState extends State<_QuickPaymentDialog> {
                   ),
                 ],
               ),
-              if (widget.land.owners.length > 1 || widget.land.isSpayLater) ...[
+              if (widget.land.owners.length > 1 || widget.land.isPayLater) ...[
                 const SizedBox(height: 12),
                 Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 12,
                   children: [
                     Text(widget.land.isSavings ? 'Who deposited?' : 'Who paid?', style: tt.labelMedium),
-                    if (widget.land.isSpayLater) AllPaidButton(
+                    if (widget.land.isPayLater) AllPaidButton(
                       land: widget.land,
                       method: _selectedMethod,
                       enabled: !_submitting,

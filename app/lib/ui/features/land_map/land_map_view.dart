@@ -20,14 +20,14 @@ class LandMapView extends StatefulWidget {
 }
 
 class _LandMapViewState extends State<LandMapView> {
-  int _worldTabIndex = 0; // 0=All, 1=Planets, 2=SPayLater, 3=Shared, 4=Savings
+  int _worldTabIndex = 0; // 0=All, 1=Planets, 2=PayLater, 3=Shared, 4=Savings
   String _structureFilter = 'all';
   String _previewStructure = 'farm';
 
   List<LandPlot> _landsForTab(List<LandPlot> all) {
     return all.where((land) {
       if (_worldTabIndex == 1 && !land.isOnPlanet) return false;
-      if (_worldTabIndex == 2 && !land.isSpayLater) return false;
+      if (_worldTabIndex == 2 && !land.isPayLater) return false;
       if (_worldTabIndex == 3 && land.owners.length <= 1 && land.category != 'shared') {
         return false;
       }
@@ -122,8 +122,8 @@ class _LandMapViewState extends State<LandMapView> {
     final lands = _filterLands(tabLands);
     final showPlanetsGrouped = (_worldTabIndex == 0 || _worldTabIndex == 1) && _structureFilter == 'all';
     final visiblePlanets = showPlanetsGrouped ? controller.planets : const <PlanetSummary>[];
-    final spayLaterHubs = lands.where((l) => l.isSpayLater).toList();
-    final regularLands = lands.where((l) => !l.isSpayLater && !(showPlanetsGrouped && l.isOnPlanet)).toList();
+    final payLaterHubs = lands.where((l) => l.isPayLater).toList();
+    final regularLands = lands.where((l) => !l.isPayLater && !(showPlanetsGrouped && l.isOnPlanet)).toList();
     final summary = controller.summary;
 
     return LayoutBuilder(
@@ -184,7 +184,7 @@ class _LandMapViewState extends State<LandMapView> {
                           SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
                             child: OrchardSegmentedTabs(
-                              labels: const ['All', 'Planets', 'SPayLater', 'Shared', 'Savings'],
+                              labels: const ['All', 'Planets', 'PayLater', 'Shared', 'Savings'],
                               selectedIndex: _worldTabIndex,
                               onSelected: (i) => setState(() {
                                 _worldTabIndex = i;
@@ -270,18 +270,18 @@ class _LandMapViewState extends State<LandMapView> {
                                 _PlanetBannerCard(planet: planet, compact: !useTwoColumnGrid),
                                 if (planet != visiblePlanets.last) const SizedBox(height: 16),
                               ],
-                            if (spayLaterHubs.isNotEmpty || regularLands.isNotEmpty)
+                            if (payLaterHubs.isNotEmpty || regularLands.isNotEmpty)
                               const SizedBox(height: 20),
                           ],
 
-                          // Flagship full-width SPayLater Bazaar Hub (single huge land)
-                          for (final hub in spayLaterHubs) ...[
-                            _SpayLaterHubBannerCard(
+                          // Each PayLater provider has a separate marketplace.
+                          for (final hub in payLaterHubs) ...[
+                            _PayLaterHubBannerCard(
                               land: hub,
                               isWide: constraints.maxWidth >= 780,
                               onAddOwner: () => _showAssignOwnerSheet(context, hub),
                             ),
-                            if (regularLands.isNotEmpty || hub != spayLaterHubs.last)
+                            if (regularLands.isNotEmpty || hub != payLaterHubs.last)
                               const SizedBox(height: 20),
                           ],
                           if (regularLands.isNotEmpty)
@@ -700,8 +700,8 @@ class _PlanetBannerCard extends StatelessWidget {
   }
 }
 
-class _SpayLaterHubBannerCard extends StatelessWidget {
-  const _SpayLaterHubBannerCard({required this.land, required this.isWide, required this.onAddOwner});
+class _PayLaterHubBannerCard extends StatelessWidget {
+  const _PayLaterHubBannerCard({required this.land, required this.isWide, required this.onAddOwner});
 
   final LandPlot land;
   final bool isWide;
@@ -764,6 +764,7 @@ class _SpayLaterHubBannerCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Text(land.payLaterLabel, style: tt.labelLarge?.copyWith(color: cs.primary)),
                   Text(land.name, style: isWide ? tt.headlineMedium : tt.headlineSmall),
                   const SizedBox(height: 2),
                   Text(
@@ -826,7 +827,7 @@ class _SpayLaterHubBannerCard extends StatelessWidget {
                   children: [
                     Text(
                       land.monthlyDue > 0
-                          ? '${formatPeso(land.monthlyDue)}/mo · up to ${termLabel(land.termMonths, isSpayLater: true)}'
+                          ? '${formatPeso(land.monthlyDue)}/mo · up to ${termLabel(land.termMonths, isSpayLater: land.isSpayLater)}'
                           : 'Due ${land.dueDateLabel}',
                       style: LoanOwnerTheme.monoSm(context, color: cs.primary),
                     ),
@@ -873,7 +874,7 @@ class _SpayLaterHubBannerCard extends StatelessWidget {
               icon: const Icon(Icons.add_shopping_cart, size: 17),
               label: const Text('Add Order'),
             ),
-            OutlinedButton.icon(
+            if (land.supportsBillScan) OutlinedButton.icon(
               onPressed: () => showBillScreenshotImportDialog(
                 context,
                 targetLand: land,

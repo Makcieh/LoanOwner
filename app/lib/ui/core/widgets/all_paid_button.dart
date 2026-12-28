@@ -25,7 +25,7 @@ class AllPaidButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bill = land.bills.where((b) => !b.isPaid && b.remainingAmount > 0).firstOrNull;
-    if (!land.isSpayLater || land.isDone || bill == null) return const SizedBox.shrink();
+    if (!land.isPayLater || land.isDone || bill == null) return const SizedBox.shrink();
     return OutlinedButton.icon(
       icon: const Icon(Icons.done_all, size: 18),
       label: const Text('All paid'),

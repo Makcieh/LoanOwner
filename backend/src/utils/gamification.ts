@@ -301,13 +301,14 @@ export interface ProductForBills {
  */
 export function buildMonthlyBills(params: {
   planType: string;
+  usesShopeeBilling?: boolean;
   billingDay: number;
   defaultDueDate: string;
   products: ProductForBills[];
   storedBills: StoredLandBillRow[];
   todayIso?: string;
 }): MonthlyBillEntry[] {
-  const isSpayLater = params.planType === 'spaylater';
+  const isSpayLater = params.usesShopeeBilling ?? params.planType === 'spaylater';
   const todayIso = (params.todayIso ?? new Date().toISOString().slice(0, 10)).slice(0, 10);
 
   interface Bucket {
@@ -341,7 +342,9 @@ export function buildMonthlyBills(params: {
     if (remainingTerms <= 0) continue;
 
     const baseDue = (p.dueDate && p.dueDate.length >= 10 ? p.dueDate : params.defaultDueDate).slice(0, 10);
-    const preferredDay = params.billingDay >= 1 && params.billingDay <= 31 ? params.billingDay : Number(baseDue.slice(8, 10)) || 15;
+    const preferredDay = params.planType === 'spaylater' && !isSpayLater
+      ? Number(baseDue.slice(8, 10))
+      : params.billingDay >= 1 && params.billingDay <= 31 ? params.billingDay : Number(baseDue.slice(8, 10)) || 15;
     const monthly = p.monthlyDue > 0 ? roundPesos(p.monthlyDue) : roundPesos(p.totalAmount / remainingTerms);
 
     let cumulative = 0;

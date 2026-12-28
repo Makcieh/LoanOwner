@@ -90,7 +90,7 @@ class PlanTypeBadge extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final (String label, IconData icon, Color bg, Color fg) = switch (planType) {
       'spaylater' => (
-        isZeroInterest ? 'SPayLater · 0%' : 'SPayLater',
+        isZeroInterest ? 'PayLater · 0%' : 'PayLater',
         Icons.shopping_bag_outlined,
         cs.primaryContainer.withValues(alpha: 0.2),
         cs.primary,

@@ -15,6 +15,30 @@ import {
   type StoredLandBillRow,
 } from '../utils/gamification';
 
+// Older clients used the spaylater plan code with an empty lender for Shopee.
+function payLaterProvider(name: string): string {
+  const clean = name.trim().replace(/\s+/g, ' ');
+  switch (clean.toLowerCase().replace(/ /g, '')) {
+    case '': case 'shopee': case 'spaylater': case 'shopeespaylater': case 'shopeepaylater':
+      return 'Shopee';
+    case 'tiktok': case 'tiktokpaylater':
+      return 'TikTok';
+    default:
+      return clean;
+  }
+}
+
+function usesShopeeBilling(land: Pick<LandRow, 'plan_type' | 'lender_name'>) {
+  return land.plan_type === 'spaylater' && payLaterProvider(land.lender_name) === 'Shopee';
+}
+
+async function findPayLaterHub(db: D1Database, userId: string, provider: string) {
+  const hubs = await db.prepare(
+    `SELECT * FROM lands WHERE user_id = ? AND plan_type = 'spaylater' ORDER BY created_at ASC`
+  ).bind(userId).all<LandRow>();
+  return hubs.results.find(h => payLaterProvider(h.lender_name).toLowerCase() === provider.toLowerCase()) ?? null;
+}
+
 const structureTypeEnum = z.enum(['farm', 'house', 'hotel', 'orchard', 'spaylater']);
 const planetTypeEnum = z.enum(['', 'sloan', 'gloan']);
 const pesoPositive = z.number().positive().transform(roundPesos);
@@ -371,10 +395,11 @@ function buildUpsertBillStmt(
   landId: string,
   planType: string,
   input: z.infer<typeof billInputSchema>,
-  now: string
+  now: string,
+  lenderName = ''
 ): D1PreparedStatement {
   const dueDate = input.dueDate.slice(0, 10);
-  const billMonth = input.billMonth ?? billMonthFromDueDate(dueDate, planType === 'spaylater');
+  const billMonth = input.billMonth ?? billMonthFromDueDate(dueDate, planType === 'spaylater' && payLaterProvider(lenderName) === 'Shopee');
   const paidAmount = roundPesos(Math.min(input.billAmount, input.paidAmount));
   const status =
     input.status === 'paid' || roundPesos(input.billAmount - paidAmount) <= 0.009
@@ -517,6 +542,7 @@ async function recalculateLandFromProducts(db: D1Database, userId: string, landI
   const billingDay = land.billing_day >= 1 && land.billing_day <= 31 ? land.billing_day : parseBillingDay(earliestDue);
   const isSavings = land.plan_type === 'savings';
   const projectedBills = isSavings ? [] : buildMonthlyBills({
+    usesShopeeBilling: usesShopeeBilling(land),
     planType: land.plan_type || 'loan',
     billingDay,
     defaultDueDate: earliestDue,
@@ -841,6 +867,7 @@ export async function loadEnrichedLands(db: D1Database, userId: string) {
       !isSavings && (planType === 'spaylater' || storedBills.length > 0 || products.length > 0);
     const bills = shouldComputeBills
       ? buildMonthlyBills({
+          usesShopeeBilling: usesShopeeBilling(land),
           planType,
           billingDay,
           defaultDueDate: firstDueDate,
@@ -890,7 +917,7 @@ export async function loadEnrichedLands(db: D1Database, userId: string) {
       firstDueDate,
       dueDateLabel: isSavings && stageInfo.percent >= 100 ? 'Goal'
         : isSavings && land.monthly_due === 0 ? 'Anytime' : formatShortDate(land.due_date),
-      statementDate: planType === 'spaylater' ? subtractDaysIso(land.due_date, SPAYLATER_STATEMENT_OFFSET_DAYS) : null,
+      statementDate: usesShopeeBilling(land) ? subtractDaysIso(land.due_date, SPAYLATER_STATEMENT_OFFSET_DAYS) : null,
       stage: stageInfo.stage,
       stageLabel: stageInfo.label,
       progressPercent: stageInfo.percent,
@@ -1045,13 +1072,9 @@ landRoutes.post('/', async (c) => {
   const billingDay = data.billingDay ?? parseBillingDay(dueDate);
   const now = new Date().toISOString();
 
-  // Single SPayLater Hub: merge new SPayLater orders into the existing hub if one already exists
+  const provider = planType === 'spaylater' ? payLaterProvider(data.lenderName) : '';
   if (planType === 'spaylater') {
-    const existingHub = await c.env.DB.prepare(
-      `SELECT * FROM lands WHERE user_id = ? AND plan_type = 'spaylater' ORDER BY created_at ASC LIMIT 1`
-    )
-      .bind(userId)
-      .first<LandRow>();
+    const existingHub = await findPayLaterHub(c.env.DB, userId, provider);
 
     if (existingHub) {
       const existingCountRes = await c.env.DB.prepare(
@@ -1219,7 +1242,7 @@ landRoutes.post('/', async (c) => {
         : 'my_lands';
   const resolvedPlanetType = inferPlanetType(planType, data.name, data.planetType);
   const resolvedLenderName =
-    data.lenderName ||
+    provider || data.lenderName ||
     (resolvedPlanetType === 'gloan' ? 'Fuse Financing Inc.' : resolvedPlanetType === 'sloan' ? 'Shopee SLoan' : '');
 
   const statements: D1PreparedStatement[] = [
@@ -1274,7 +1297,7 @@ landRoutes.post('/', async (c) => {
   }
 
   for (const bill of data.bills) {
-    statements.push(buildUpsertBillStmt(c.env.DB, landId, planType, bill, now));
+    statements.push(buildUpsertBillStmt(c.env.DB, landId, planType, bill, now, resolvedLenderName));
   }
 
   for (const owner of ownersToInsert) {
@@ -1583,12 +1606,11 @@ landRoutes.post('/import-bill', async (c) => {
       .bind(data.landId, userId)
       .first<LandRow>();
     if (!targetLand) return c.json({ error: 'Target land not found' }, 404);
+    if ((isSpayLater && !usesShopeeBilling(targetLand)) || (!isSpayLater && targetLand.plan_type === 'spaylater')) {
+      return c.json({ error: 'This import does not match the selected PayLater provider.' }, 400);
+    }
   } else if (isSpayLater) {
-    targetLand = await c.env.DB.prepare(
-      `SELECT * FROM lands WHERE user_id = ? AND plan_type = 'spaylater' ORDER BY created_at ASC LIMIT 1`
-    )
-      .bind(userId)
-      .first<LandRow>();
+    targetLand = await findPayLaterHub(c.env.DB, userId, 'Shopee');
   }
 
   const earliestBillDue =
@@ -1734,13 +1756,13 @@ landRoutes.post('/:id/bills', async (c) => {
     return c.json({ error: 'Invalid monthly bill payload', details: parsed.error.flatten() }, 400);
   }
 
-  const land = await c.env.DB.prepare(`SELECT id, plan_type FROM lands WHERE id = ? AND user_id = ?`)
+  const land = await c.env.DB.prepare(`SELECT id, plan_type, lender_name FROM lands WHERE id = ? AND user_id = ?`)
     .bind(landId, userId)
-    .first<{ id: string; plan_type: string }>();
+    .first<{ id: string; plan_type: string; lender_name: string }>();
   if (!land) return c.json({ error: 'Land not found' }, 404);
 
   const now = new Date().toISOString();
-  await buildUpsertBillStmt(c.env.DB, landId, land.plan_type || 'spaylater', parsed.data, now).run();
+  await buildUpsertBillStmt(c.env.DB, landId, land.plan_type || 'spaylater', parsed.data, now, land.lender_name).run();
   await recalculateLandFromProducts(c.env.DB, userId, landId);
 
   const lands = await loadEnrichedLands(c.env.DB, userId);
@@ -1864,7 +1886,7 @@ landRoutes.delete('/:id/products/:productId', async (c) => {
     .bind(landId)
     .first<{ cnt: number }>();
   if (land.plan_type === 'spaylater' && (countRes?.cnt ?? 0) <= 1) {
-    return c.json({ error: 'Keep at least 1 order in your SPayLater Hub, or delete the land.' }, 400);
+    return c.json({ error: 'Keep at least 1 order in your PayLater hub, or delete the land.' }, 400);
   }
 
   await c.env.DB.prepare(`DELETE FROM land_products WHERE id = ? AND land_id = ?`)
@@ -1899,6 +1921,11 @@ landRoutes.patch('/:id', async (c) => {
   const d = parsed.data;
   const now = new Date().toISOString();
   const nextPlanType = d.planType ?? existing.plan_type ?? 'loan';
+  if ((nextPlanType === 'spaylater') !== (existing.plan_type === 'spaylater') ||
+      (nextPlanType === 'spaylater' && d.lenderName !== undefined &&
+       payLaterProvider(d.lenderName).toLowerCase() !== payLaterProvider(existing.lender_name).toLowerCase())) {
+    return c.json({ error: 'Create a new PayLater hub to use a different provider.' }, 400);
+  }
   const nextStructure = nextPlanType === 'spaylater' ? 'spaylater' : (d.structureType ?? existing.structure_type);
   const nextTotal = d.totalAmount ?? existing.total_amount;
   if (nextPlanType === 'savings' && nextTotal < existing.paid_amount) {

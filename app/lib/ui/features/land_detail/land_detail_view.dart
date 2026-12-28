@@ -46,7 +46,7 @@ class _LandDetailViewState extends State<LandDetailView> {
     _initializedForLandId = key;
     _selectedPayerId = land.defaultPayerId;
     _productOwnerFilter = null;
-    _selectedMethod = land.isSpayLater ? 'ShopeePay' : 'GCash';
+    _selectedMethod = land.defaultPaymentMethod;
     if (!land.isDone) {
       final suggested = land.nextInstallmentDue;
       _amountController.text = suggested > 0 ? formatPesoInput(suggested) : '';
@@ -369,13 +369,13 @@ class _LandDetailViewState extends State<LandDetailView> {
                                   children: [
                                     _IslandProgressHero(land: land),
                                     const SizedBox(height: 18),
-                                    if (land.isSpayLater || land.hasMonthlyBills) ...[
+                                    if (land.isPayLater || land.hasMonthlyBills) ...[
                                       MonthlyBillsCard(
                                         land: land,
                                         onScanBill: () => showBillScreenshotImportDialog(
                                           context,
                                           targetLand: land,
-                                          initialProvider: land.isSpayLater
+                                          initialProvider: land.isPayLater
                                               ? 'spaylater'
                                               : land.isGLoanPlanet
                                                   ? 'gloan'
@@ -394,7 +394,7 @@ class _LandDetailViewState extends State<LandDetailView> {
                                       onScanBill: () => showBillScreenshotImportDialog(
                                         context,
                                         targetLand: land,
-                                        initialProvider: land.isSpayLater
+                                        initialProvider: land.isPayLater
                                             ? 'spaylater'
                                             : land.isGLoanPlanet
                                                 ? 'gloan'
@@ -441,13 +441,13 @@ class _LandDetailViewState extends State<LandDetailView> {
                               const SizedBox(height: 14),
                               _buildInlineLogPaymentCard(context, controller, land),
                               const SizedBox(height: 14),
-                              if (land.isSpayLater || land.hasMonthlyBills) ...[
+                              if (land.isPayLater || land.hasMonthlyBills) ...[
                                 MonthlyBillsCard(
                                   land: land,
                                   onScanBill: () => showBillScreenshotImportDialog(
                                     context,
                                     targetLand: land,
-                                    initialProvider: land.isSpayLater
+                                    initialProvider: land.isPayLater
                                         ? 'spaylater'
                                         : land.isGLoanPlanet
                                             ? 'gloan'
@@ -465,7 +465,7 @@ class _LandDetailViewState extends State<LandDetailView> {
                                 onScanBill: () => showBillScreenshotImportDialog(
                                   context,
                                   targetLand: land,
-                                  initialProvider: land.isSpayLater
+                                  initialProvider: land.isPayLater
                                       ? 'spaylater'
                                       : land.isGLoanPlanet
                                           ? 'gloan'
@@ -562,14 +562,14 @@ class _LandDetailViewState extends State<LandDetailView> {
             ],
           ),
           if (!land.isDone) ...[
-            if (land.owners.length > 1 || land.isSpayLater) ...[
+            if (land.owners.length > 1 || land.isPayLater) ...[
               const SizedBox(height: 10),
               Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 12,
                 children: [
                   Text(land.isSavings ? 'Who deposited?' : 'Who paid?', style: tt.labelMedium),
-                  if (land.isSpayLater) AllPaidButton(
+                  if (land.isPayLater) AllPaidButton(
                     land: land,
                     method: _selectedMethod,
                     enabled: !_submitting,
@@ -691,8 +691,8 @@ class _InstallmentPlanCard extends StatelessWidget {
               runSpacing: 4,
               children: [
                 Text(
-                  land.isSpayLater
-                      ? 'SPayLater Plan & Bills'
+                  land.isPayLater
+                      ? '${land.payLaterLabel} Plan & Bills'
                       : land.isSavings
                           ? 'Savings Plan'
                           : 'Repayment Plan',
@@ -702,7 +702,7 @@ class _InstallmentPlanCard extends StatelessWidget {
               ],
             ),
           ),
-          if (land.isSpayLater && land.shopName.isNotEmpty) ...[
+          if (land.isPayLater && land.shopName.isNotEmpty) ...[
             const SizedBox(height: 6),
             Row(
               children: [
@@ -772,16 +772,16 @@ class _InstallmentPlanCard extends StatelessWidget {
             child: Column(
               children: [
                 _DetailMetricRow(
-                  label: land.isSpayLater
+                  label: land.isPayLater
                       ? 'Amount financed'
                       : land.isSavings
                           ? 'Goal target'
                           : 'Principal borrowed',
                   value: formatPeso(land.effectivePrincipal),
                 ),
-                if (land.isSpayLater && land.shippingFee > 0)
+                if (land.isPayLater && land.shippingFee > 0)
                   _DetailMetricRow(label: 'Shipping fee', value: '+${formatPeso(land.shippingFee)}'),
-                if (land.isSpayLater && land.voucherDiscount > 0)
+                if (land.isPayLater && land.voucherDiscount > 0)
                   _DetailMetricRow(
                     label: 'Voucher / coins',
                     value: '-${formatPeso(land.voucherDiscount)}',
@@ -825,7 +825,7 @@ class _InstallmentPlanCard extends StatelessWidget {
                     label: 'Installments paid',
                     value: '$paidCount / ${land.termMonths}',
                   ),
-                  if (land.isSpayLater) ...[
+                  if (land.isPayLater) ...[
                     _DetailMetricRow(
                       label: 'Billing due day',
                       value: '${formatOrdinalDay(land.billingDay)} of month',
@@ -1071,8 +1071,8 @@ class _IslandProgressHero extends StatelessWidget {
             structureType: land.structureType,
             stage: land.stage,
             owners: land.owners,
-            height: land.isSpayLater ? 230 : 185,
-            maxCaretakers: land.isSpayLater ? 6 : 4,
+            height: land.isPayLater ? 230 : 185,
+            maxCaretakers: land.isPayLater ? 6 : 4,
           ),
           const SizedBox(height: 12),
           OrchardProgressBar(
@@ -1255,12 +1255,12 @@ class _ProductsBreakdownCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      land.isSpayLater ? 'Itemized Products & Orders' : 'Itemized Products',
+                      land.isPayLater ? 'Itemized Products & Orders' : 'Itemized Products',
                       style: tt.titleLarge,
                     ),
                     Text(
-                      land.isSpayLater
-                          ? 'Every order, Cash Advance & friend\'s item in your SPayLater Hub'
+                      land.isPayLater
+                          ? 'Every order, Cash Advance & friend\'s item in your ${land.payLaterLabel} Hub'
                           : 'Add items or a friend\'s borrow to auto-update the total',
                       style: tt.bodySmall,
                     ),
@@ -1270,7 +1270,7 @@ class _ProductsBreakdownCard extends StatelessWidget {
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    if (!land.isSavings)
+                    if (land.supportsBillScan)
                       OutlinedButton.icon(
                         onPressed: onScanBill,
                         icon: const Icon(Icons.document_scanner_outlined, size: 15),
@@ -1279,7 +1279,7 @@ class _ProductsBreakdownCard extends StatelessWidget {
                     FilledButton.tonalIcon(
                       onPressed: onAddProduct,
                       icon: const Icon(Icons.add_shopping_cart, size: 16),
-                      label: Text(land.isSpayLater ? 'Add Order' : 'Add Item'),
+                      label: Text(land.isPayLater ? 'Add Order' : 'Add Item'),
                     ),
                   ],
                 ),
@@ -1322,7 +1322,7 @@ class _ProductsBreakdownCard extends StatelessWidget {
               ),
               child: Text(
                 products.isEmpty
-                    ? 'No products itemized yet. Tap "${land.isSpayLater ? 'Add Order' : 'Add Item'}" to add a product (or a friend\'s item like a tablet) and auto-update totals.'
+                    ? 'No products itemized yet. Tap "${land.isPayLater ? 'Add Order' : 'Add Item'}" to add a product (or a friend\'s item like a tablet) and auto-update totals.'
                     : 'No items assigned to this person yet.',
                 style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               ),
@@ -1378,7 +1378,7 @@ class _ProductsBreakdownCard extends StatelessWidget {
                               '${p.remainingInstallments} mo${p.remainingInstallments == 1 ? '' : 's'} left',
                             if (!land.isSavings && p.effectiveMonthlyDue > 0)
                               '${formatPeso(p.effectiveMonthlyDue)}/mo',
-                            if (p.isZeroInterest && land.isSpayLater) '0%',
+                            if (p.isZeroInterest && land.isPayLater) '0%',
                           ].join(' · '),
                           style: tt.bodySmall,
                         ),
@@ -1603,7 +1603,7 @@ class _EditLandDialogState extends State<_EditLandDialog> {
         purpose: _purposeController.text.trim().isEmpty
             ? widget.land.purpose
             : _purposeController.text.trim(),
-        shopName: widget.land.isSpayLater ? _shopController.text.trim() : null,
+        shopName: widget.land.isPayLater ? _shopController.text.trim() : null,
         structureType: _structureType,
         totalAmount: total,
         monthlyDue: monthly,
@@ -1649,7 +1649,7 @@ class _EditLandDialogState extends State<_EditLandDialog> {
               Text('Purpose', style: tt.labelMedium),
               const SizedBox(height: 4),
               TextField(controller: _purposeController),
-              if (widget.land.isSpayLater) ...[
+              if (widget.land.isPayLater) ...[
                 const SizedBox(height: 10),
                 Text('Shop / Store name', style: tt.labelMedium),
                 const SizedBox(height: 4),
@@ -1770,7 +1770,7 @@ class _EditLandDialogState extends State<_EditLandDialog> {
                   ],
                 ),
               ],
-              if (!widget.land.isSpayLater) ...[
+              if (!widget.land.isPayLater) ...[
                 const SizedBox(height: 10),
                 Text('Land style', style: tt.labelMedium),
                 const SizedBox(height: 6),

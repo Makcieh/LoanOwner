@@ -187,7 +187,7 @@ paymentRoutes.post('/', async (c) => {
   const contributions = ownerPayments ? Object.entries(ownerPayments) : [[caretakerInfo.id, appliedAmount] as const];
   if (ownerPayments) {
     if (land.plan_type !== 'spaylater' || !currentEnrichedLand || !billMonth || !targetBill || parsed.data.caretakerId) {
-      return c.json({ error: 'Choose an SPayLater bill for All paid.' }, 400);
+      return c.json({ error: 'Choose a PayLater bill for All paid.' }, 400);
     }
     const total = roundPesos(contributions.reduce((sum, [, value]) => sum + value, 0));
     const currentBill = currentEnrichedLand.bills.find((bill) => bill.status !== 'paid' && bill.remainingAmount > 0);
@@ -204,7 +204,7 @@ paymentRoutes.post('/', async (c) => {
     const listed = roundPesos(targetBill.ownerSubtotals.reduce((sum, sub) => sum + sub.amount, 0));
     for (const [id, value] of contributions) {
       const owner = currentEnrichedLand.owners.find((o) => o.caretakerId === id);
-      if (!owner || value <= 0) return c.json({ error: 'Invalid SPayLater owner or amount.' }, 400);
+      if (!owner || value <= 0) return c.json({ error: 'Invalid PayLater owner or amount.' }, 400);
       const subtotal = targetBill.ownerSubtotals
         .filter((s) => s.caretakerId === id || (s.caretakerId === 'self' && owner.isSelf))
         .reduce((sum, s) => sum + s.amount, 0);

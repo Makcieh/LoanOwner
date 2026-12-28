@@ -76,7 +76,7 @@ notificationRoutes.get('/', async (c) => {
             isOverdue ? 'Overdue' : 'Due Soon',
             formatShortDate(land.due_date),
             `${land.name} is ${whenText.toLowerCase()}`,
-            `Scheduled ${land.plan_type === 'spaylater' ? 'SPayLater bill' : 'installment'} of ${formatPesoText(amountDue)} on ${formatShortDate(land.due_date)}.`,
+            `Scheduled ${land.plan_type === 'spaylater' ? 'PayLater bill' : 'installment'} of ${formatPesoText(amountDue)} on ${formatShortDate(land.due_date)}.`,
             `${formatPesoText(amountDue)} due`,
             `/pay?landId=${land.id}`,
             nowIso

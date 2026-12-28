@@ -52,22 +52,24 @@ class _AddProductDialogState extends State<_AddProductDialog> {
   late DateTime _dueDate;
   bool _submitting = false;
 
-  bool get _isSpayLater => widget.land.isSpayLater;
+  bool get _isPayLater => widget.land.isPayLater;
   bool get _isSavings => widget.land.isSavings;
 
   @override
   void initState() {
     super.initState();
-    _termMonths = _isSpayLater ? 3 : 1;
-    _isZeroInterest = _isSpayLater ? widget.land.isZeroInterest : true;
+    _termMonths = _isPayLater ? 3 : 1;
+    _isZeroInterest = _isPayLater ? widget.land.isZeroInterest : true;
     _interestController = TextEditingController(
-      text: _isSpayLater && !_isZeroInterest
-          ? '${widget.land.interestRate > 0 ? widget.land.interestRate : 3.95}'
+      text: _isPayLater && !_isZeroInterest
+          ? '${widget.land.interestRate > 0 ? widget.land.interestRate : widget.land.isSpayLater ? 3.95 : 0}'
           : '0',
     );
-    _dueDate = _isSpayLater
+    _dueDate = widget.land.isSpayLater
         ? InstallmentCalculator.suggestFirstSpayLaterDueDate(widget.land.billingDay)
-        : InstallmentCalculator.parseDate(widget.land.dueDate);
+        : _isPayLater
+            ? InstallmentCalculator.addMonthsClamped(DateTime.now(), 1, widget.land.billingDay)
+            : InstallmentCalculator.parseDate(widget.land.dueDate);
   }
 
   @override
@@ -96,10 +98,10 @@ class _AddProductDialogState extends State<_AddProductDialog> {
   int get _qty => _parseInt(_qtyController).clamp(1, 999);
   double get _unitPrice => parsePesos(_priceController.text);
   double get _subtotal => roundPesos(_unitPrice * _qty);
-  double get _shipping => _isSpayLater ? parsePesos(_shippingController.text) : 0.0;
-  double get _voucher => _isSpayLater ? parsePesos(_voucherController.text) : 0.0;
+  double get _shipping => _isPayLater ? parsePesos(_shippingController.text) : 0.0;
+  double get _voucher => _isPayLater ? parsePesos(_voucherController.text) : 0.0;
   double get _financed =>
-      _isSpayLater ? roundPesos(math.max(0.0, _subtotal + _shipping - _voucher)) : _subtotal;
+      _isPayLater ? roundPesos(math.max(0.0, _subtotal + _shipping - _voucher)) : _subtotal;
   int get _effectiveTerm =>
       (_useCustomTerm ? _parseInt(_customTermController) : _termMonths).clamp(1, 120);
   int get _currentInstallment =>
@@ -203,7 +205,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
           isZeroInterest: _isZeroInterest || calc.effectiveInterestRate == 0,
           monthlyDue: calc.monthlyDue,
           totalAmount: calc.totalPayable,
-          shopName: _isSpayLater ? _shopController.text.trim() : '',
+          shopName: _isPayLater ? _shopController.text.trim() : '',
           shippingFee: _shipping,
           voucherDiscount: _voucher,
           dueDate: InstallmentCalculator.toIsoDate(_dueDate),
@@ -243,7 +245,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
     final stmtIso = InstallmentCalculator.toIsoDate(
       InstallmentCalculator.subtractDays(_dueDate, kSpayLaterStatementOffsetDays),
     );
-    final terms = _isSpayLater
+    final terms = _isPayLater
         ? const [1, 3, 6, 12]
         : _isSavings
             ? const [1, 3, 6, 12]
@@ -272,8 +274,8 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          _isSpayLater
-                              ? 'Add SPayLater Order'
+                          _isPayLater
+                              ? 'Add ${widget.land.payLaterLabel} Order'
                               : _isSavings
                                   ? 'Add Savings Goal Item'
                                   : 'Add Product / Credit Share',
@@ -293,7 +295,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                   ),
                 ],
               ),
-              if (_isSpayLater) ...[
+              if (widget.land.isSpayLater) ...[
                 const SizedBox(height: 10),
                 Align(
                   alignment: Alignment.centerLeft,
@@ -313,7 +315,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
               ],
               const SizedBox(height: 8),
 
-              if (_isSpayLater) ...[
+              if (_isPayLater) ...[
                 Text('Item type', style: tt.labelLarge),
                 const SizedBox(height: 6),
                 Wrap(
@@ -455,7 +457,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                 ],
               ),
 
-              if (_isSpayLater) ...[
+              if (_isPayLater) ...[
                 const SizedBox(height: 10),
                 Text('Shop / Store (optional)', style: tt.labelMedium),
                 const SizedBox(height: 4),
@@ -503,7 +505,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
 
               if (!_isSavings) ...[
                 const SizedBox(height: 14),
-                if (_isSpayLater) ...[
+                if (_isPayLater) ...[
                   Row(
                     children: [
                       Expanded(
@@ -528,7 +530,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                   children: [
                     for (final m in terms)
                       OrchardFilterChip(
-                        label: _isSpayLater && m == 1 ? 'Next Month' : '${m}mo',
+                        label: widget.land.isSpayLater && m == 1 ? 'Next Month' : '${m}mo',
                         selected: !_useCustomTerm && _termMonths == m,
                         onTap: () => setState(() {
                           _useCustomTerm = false;
@@ -616,7 +618,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                           const SizedBox(height: 4),
                           TextField(
                             controller: _interestController,
-                            enabled: !(_isSpayLater && _isZeroInterest),
+                            enabled: !(_isPayLater && _isZeroInterest),
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             style: LoanOwnerTheme.monoSm(context),
                             onChanged: (_) => setState(() {
@@ -662,7 +664,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                             'First due: ${formatMonthDayYear(dueIso)}',
                             style: LoanOwnerTheme.monoSm(context),
                           ),
-                          if (_isSpayLater)
+                          if (widget.land.isSpayLater)
                             Text(
                               'Bill ready: ${formatMonthDayYear(stmtIso)}',
                               style: tt.labelSmall?.copyWith(color: cs.tertiary),
@@ -717,7 +719,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                         children: [
                           Text('Added monthly due', style: tt.bodySmall),
                           Text(
-                            '+${formatPeso(calc.monthlyDue)}/mo · ${termLabel(calc.termMonths, isSpayLater: _isSpayLater)}',
+                            '+${formatPeso(calc.monthlyDue)}/mo · ${termLabel(calc.termMonths, isSpayLater: widget.land.isSpayLater)}',
                             style: LoanOwnerTheme.monoSm(context),
                           ),
                         ],

@@ -110,9 +110,9 @@ void main() {
       expect(find.text('What is this Loan?'), findsOneWidget);
 
       // Switch to SPayLater & Savings on mobile to verify no layout overflow
-      await tester.tap(find.text('SPayLater'));
+      await tester.tap(find.text('PayLater'));
       await tester.pumpAndSettle();
-      expect(find.text('What is this SPayLater Order?'), findsOneWidget);
+      expect(find.text('What is this PayLater order?'), findsOneWidget);
       expect(find.text('0% Interest Promo'), findsOneWidget);
 
       await tester.tap(find.text('Savings'));
@@ -138,6 +138,49 @@ void main() {
       expect(ctrl.lands.length, 1);
       expect(ctrl.lands.first.termMonths, 6);
       expect(ctrl.lands.first.monthlyDue, 2500);
+    });
+
+    testWidgets('PayLater lets users create a TikTok hub and name another provider', (tester) async {
+      final ctrl = LoanOwnerController(startAuthenticated: true);
+      Future<void> tap(String label) async {
+        final item = find.text(label).last;
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      await pumpRoute(tester, route: '/create', viewport: mobileSize, controller: ctrl);
+      await tap('PayLater');
+      expect(find.text('SPayLater monthly due day'), findsOneWidget);
+      await tap('TikTok');
+      expect(find.text('SPayLater monthly due day'), findsNothing);
+      expect(find.text('Scan / Import Bill'), findsNothing);
+      expect(find.textContaining('Statement generated'), findsNothing);
+      await tester.enterText(find.widgetWithText(TextField, '3000.00'), '900');
+      await tester.pumpAndSettle();
+      await tap('Claim & Plant Land');
+      final tiktok = ctrl.payLaterHub('TikTok')!;
+      expect(tiktok.totalAmount, 900);
+      expect(tiktok.computedStatementDate, isNull);
+      expect(tiktok.defaultPaymentMethod, 'GCash');
+      expect(tiktok.bills.first.billMonth, tiktok.dueDate.substring(0, 7));
+      await tap('Other');
+      await tap('Claim & Plant Land');
+      expect(ctrl.lands, hasLength(1));
+      expect(find.textContaining('Enter another provider'), findsOneWidget);
+      await tester.enterText(find.widgetWithText(TextField, 'Provider name'), 'My Shop');
+      await tester.pumpAndSettle();
+      await tap('Claim & Plant Land');
+      expect(ctrl.lands, hasLength(2));
+      expect(ctrl.payLaterHub(' my   SHOP ')!.id, isNot(tiktok.id));
+      await tap('TikTok');
+      expect(find.text('Add to TikTok PayLater Hub'), findsOneWidget);
+      await pumpRoute(tester, route: '/lands/${tiktok.id}', viewport: mobileSize, controller: ctrl);
+      expect(find.text('TikTok PayLater Plan & Bills'), findsOneWidget);
+      expect(find.text('Scan Bill'), findsNothing);
+      expect(find.text('All paid'), findsWidgets);
+      expect(find.textContaining('Next statement ready'), findsNothing);
     });
 
     testWidgets('Save anytime hides the schedule and allows irregular deposits and pace changes', (tester) async {
@@ -498,9 +541,9 @@ void main() {
 
       // Create Land shows existing-hub banner & switches button to Add to SPayLater Hub
       await pumpRoute(tester, route: '/create', viewport: webSize, controller: ctrl);
-      await tester.tap(find.text('SPayLater'));
+      await tester.tap(find.text('PayLater'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('SPayLater uses one shared hub'), findsOneWidget);
+      expect(find.textContaining('New SPayLater orders will be added to'), findsOneWidget);
       expect(find.text('Add to SPayLater Hub'), findsOneWidget);
 
       // Open Add Order dialog on Detail, add a new friend Carlo + Tablet, verify total auto-updates

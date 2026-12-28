@@ -844,6 +844,7 @@ class InstallmentCalculator {
   }
 
   static List<InstallmentScheduleEntry> buildSchedule({
+    bool? usesShopeeBilling,
     required String planType,
     required double totalAmount,
     required double paidAmount,
@@ -874,7 +875,7 @@ class InstallmentCalculator {
       final covered = _r2((paidAmount - cumulative).clamp(0.0, amount));
       final due = addMonthsClamped(start, i, safeBillingDay);
       final dueIso = toIsoDate(due);
-      final statement = planType == 'spaylater'
+      final statement = (usesShopeeBilling ?? planType == 'spaylater')
           ? subtractDays(due, kSpayLaterStatementOffsetDays)
           : null;
 
@@ -915,6 +916,7 @@ class InstallmentCalculator {
   /// Projects a Shopee-style `My Bills` monthly schedule from active `[k/n]` items
   /// combined with any stored/manual monthly bills (Overdue, Paid, or exact centavo overrides).
   static List<MonthlyBill> buildMonthlyBills({
+    bool? usesShopeeBilling,
     required String planType,
     required int billingDay,
     required String defaultDueDate,
@@ -935,7 +937,7 @@ class InstallmentCalculator {
     required List<MonthlyBill> storedBills,
     DateTime? today,
   }) {
-    final isSpayLater = planType == 'spaylater';
+    final isSpayLater = usesShopeeBilling ?? planType == 'spaylater';
     final todayIso = toIsoDate(today ?? DateTime.now());
     final buckets = <String, ({
       String id,
@@ -967,7 +969,7 @@ class InstallmentCalculator {
 
       final baseDue = p.dueDate.length >= 10 ? p.dueDate.substring(0, 10) : defaultDueDate;
       final baseDate = parseDate(baseDue);
-      final prefDay = billingDay.clamp(1, 31);
+      final prefDay = planType == 'spaylater' && !isSpayLater ? baseDate.day : billingDay.clamp(1, 31);
       final monthly = p.monthlyDue > 0 ? _r2(p.monthlyDue) : _r2(p.totalAmount / remTerms);
 
       var cumulative = 0.0;

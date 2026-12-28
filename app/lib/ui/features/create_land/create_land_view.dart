@@ -41,6 +41,26 @@ class _CreateLandViewState extends State<CreateLandView> {
   final _quickProductPersonController = TextEditingController();
 
   String _planType = 'loan'; // loan | spaylater | savings
+  final _otherProviderController = TextEditingController();
+  final _providerFocus = FocusNode();
+  int _providerIndex = 0;
+  bool _showProviderError = false;
+  bool get _isShopee => _planType == 'spaylater' && _providerIndex == 0;
+  String get _provider {
+    if (_providerIndex == 0) return PayLaterProvider.shopee;
+    if (_providerIndex == 1) return PayLaterProvider.tiktok;
+    final custom = PayLaterProvider.normalize(_otherProviderController.text);
+    if (['other', 'others'].contains(custom.toLowerCase()) ||
+        custom == PayLaterProvider.shopee || custom == PayLaterProvider.tiktok) {
+      return '';
+    }
+    return custom;
+  }
+
+  String get _providerLabel => PayLaterProvider.label(_provider);
+  LandPlot? _hub(LoanOwnerController controller) =>
+      _planType == 'spaylater' ? controller.payLaterHub(_provider) : null;
+
   String _selectedPreset = '';
   String _selectedStructure = 'farm';
   String? _selectedProductOwnerId;
@@ -85,6 +105,8 @@ class _CreateLandViewState extends State<CreateLandView> {
 
   @override
   void dispose() {
+    _otherProviderController.dispose();
+    _providerFocus.dispose();
     _nameController.dispose();
     _customLoanController.dispose();
     _shopNameController.dispose();
@@ -178,7 +200,7 @@ class _CreateLandViewState extends State<CreateLandView> {
       return _nameController.text.trim();
     }
     return switch (_planType) {
-      'spaylater' => 'SPayLater Hub',
+      'spaylater' => '$_providerLabel Hub',
       'savings' => 'New Savings Goal',
       _ => 'New Land',
     };
@@ -264,6 +286,25 @@ class _CreateLandViewState extends State<CreateLandView> {
     _rebalanceOwnersFromProductsOrTotal();
   }
 
+  void _configurePayLater(LandPlot? hub) {
+    _providerFocus.unfocus();
+    _termMonths = 3;
+    _isZeroInterest = false;
+    _interestController.text = _isShopee ? '3.95' : '0';
+    _feeController.text = '0';
+    _feeMode = 'added';
+    _lateFeeRate = _isShopee ? 2.5 : 0;
+    _monthlyOverride = false;
+    _useCustomTerm = false;
+    _showProviderError = false;
+    _plantedSuccess = false;
+    final now = DateTime.now();
+    _billingDay = hub?.billingDay ?? (_isShopee ? 5 : now.day);
+    _firstDueDate = _isShopee
+        ? InstallmentCalculator.suggestFirstSpayLaterDueDate(_billingDay)
+        : InstallmentCalculator.addMonthsClamped(now, 1, _billingDay);
+  }
+
   void _switchPlanType(String nextType, {LandPlot? existingHub}) {
     if (_planType == nextType) return;
     setState(() {
@@ -279,22 +320,7 @@ class _CreateLandViewState extends State<CreateLandView> {
       final now = DateTime.now();
       if (nextType == 'spaylater') {
         _selectedStructure = 'spaylater';
-        _termMonths = 3;
-        _isZeroInterest = false;
-        _interestController.text = '3.95';
-        _feeController.text = '0';
-        _feeMode = 'added';
-        _lateFeeRate = 2.5;
-        if (existingHub != null) {
-          _billingDay = existingHub.billingDay;
-          _firstDueDate = InstallmentCalculator.suggestFirstSpayLaterDueDate(
-            existingHub.billingDay,
-            now: now,
-          );
-        } else {
-          _billingDay = 5;
-          _firstDueDate = InstallmentCalculator.suggestFirstSpayLaterDueDate(5, now: now);
-        }
+        _configurePayLater(existingHub);
         if (_purposeController.text.trim().isEmpty) {
           _purposeController.text = 'Shopping / Items';
         }
@@ -386,8 +412,8 @@ class _CreateLandViewState extends State<CreateLandView> {
         }
       } else if (_planType == 'spaylater') {
         if (preset != 'Custom Order') {
-          if (_nameController.text.trim().isEmpty || _nameController.text.startsWith('SPayLater')) {
-            _nameController.text = 'SPayLater · $preset';
+          if (_nameController.text.trim().isEmpty || _nameController.text.startsWith('PayLater · ')) {
+            _nameController.text = 'PayLater · $preset';
           }
           _purposeController.text = preset;
         }
@@ -441,7 +467,7 @@ class _CreateLandViewState extends State<CreateLandView> {
         ),
       );
       if (_planType == 'spaylater' &&
-          controller.spayLaterHub != null &&
+          _hub(controller) != null &&
           _nameController.text.trim().isEmpty) {
         _nameController.text = name;
       }
@@ -530,7 +556,12 @@ class _CreateLandViewState extends State<CreateLandView> {
   }
 
   Future<void> _submit(LoanOwnerController controller) async {
-    final existingHub = _planType == 'spaylater' ? controller.spayLaterHub : null;
+    final existingHub = _hub(controller);
+    if (_planType == 'spaylater' && _provider.isEmpty) {
+      setState(() => _showProviderError = true);
+      _providerFocus.requestFocus();
+      return;
+    }
     if (_planType != 'spaylater' &&
         _nameController.text.trim().isEmpty &&
         _customLoanController.text.trim().isEmpty) {
@@ -586,7 +617,7 @@ class _CreateLandViewState extends State<CreateLandView> {
       }
 
       final defaultPurpose = switch (_planType) {
-        'spaylater' => 'SPayLater Purchase',
+        'spaylater' => '$_providerLabel purchase',
         'savings' => 'Savings Goal',
         _ => 'General Goal',
       };
@@ -638,7 +669,7 @@ class _CreateLandViewState extends State<CreateLandView> {
             id: 'prod_${DateTime.now().millisecondsSinceEpoch}',
             name: _nameController.text.trim().isNotEmpty
                 ? _nameController.text.trim()
-                : 'SPayLater Order',
+                : '$_providerLabel order',
             amount: _rawAmount > 0 ? _rawAmount : calc.totalPayable,
             caretakerId: owner?.id,
             caretakerName: owner == null || owner.isSelf ? 'You' : owner.name,
@@ -661,7 +692,8 @@ class _CreateLandViewState extends State<CreateLandView> {
 
       final resolvedPlanetType = _planetType;
       final createdOrMerged = await controller.createLand(
-        name: _effectiveLandName,
+        name: _planType == 'spaylater' ? '$_providerLabel Hub' : _effectiveLandName,
+        lenderName: _planType == 'spaylater' ? _provider : '',
         purpose: _purposeController.text.trim().isEmpty
             ? defaultPurpose
             : _purposeController.text.trim(),
@@ -851,14 +883,16 @@ class _CreateLandViewState extends State<CreateLandView> {
             _planType == 'savings'
                 ? _flexibleSavings ? 'Save anytime' : 'Monthly target · ${formatPeso(calc.monthlyDue)}'
                 : calc.monthlyDue > 0
-                    ? '${formatPeso(calc.monthlyDue)}/mo · ${termLabel(calc.termMonths, isSpayLater: _planType == 'spaylater')}'
+                    ? '${formatPeso(calc.monthlyDue)}/mo · ${termLabel(calc.termMonths, isSpayLater: _isShopee)}'
                     : '${structureDisplayName(_selectedStructure)} · Enter amount',
             style: LoanOwnerTheme.monoSm(context, color: cs.primary),
           ),
           const SizedBox(height: 4),
           Text(
             _planType == 'spaylater'
-                ? 'Due ${formatMonthDay(_firstDueIso)} · Bill ready ${formatMonthDay(_statementDateIso)}'
+                ? (_isShopee
+                    ? 'Due ${formatMonthDay(_firstDueIso)} · Bill ready ${formatMonthDay(_statementDateIso)}'
+                    : '$_providerLabel · Due ${formatMonthDayYear(_firstDueIso)}')
                 : _planType == 'savings'
                     ? '${_flexibleSavings ? 'No deadline' : 'Target ${formatMonthDayYear(_firstDueIso)}'} · ${activeOwners.length} ${activeOwners.length == 1 ? 'person' : 'people'}'
                     : 'First due ${formatMonthDayYear(_firstDueIso)} · ${activeOwners.length} ${activeOwners.length == 1 ? 'person' : 'people'}',
@@ -890,7 +924,7 @@ class _CreateLandViewState extends State<CreateLandView> {
   Widget _buildSubmitFooter(BuildContext context, LoanOwnerController controller) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final merging = _planType == 'spaylater' && controller.spayLaterHub != null;
+    final merging = _hub(controller) != null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -900,7 +934,8 @@ class _CreateLandViewState extends State<CreateLandView> {
           label: Text(
             _submitting
                 ? (merging ? 'Adding...' : 'Planting...')
-                : (merging ? 'Add to SPayLater Hub' : 'Claim & Plant Land'),
+                : (merging ? 'Add to $_providerLabel Hub' : 'Claim & Plant Land'),
+            textAlign: TextAlign.center,
           ),
         ),
         if (_plantedSuccess) ...[
@@ -918,7 +953,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                 Expanded(
                   child: Text(
                     _mergedIntoExistingHub
-                        ? 'Order added to your SPayLater Hub!'
+                        ? 'Order added to your $_providerLabel Hub!'
                         : 'Land planted! Ready on your Land Map.',
                     style: tt.labelMedium?.copyWith(color: cs.onSecondaryContainer),
                   ),
@@ -946,6 +981,7 @@ class _CreateLandViewState extends State<CreateLandView> {
   }) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    final existingHub = _hub(controller);
     final modeIndex = switch (_planType) {
       'spaylater' => 1,
       'savings' => 2,
@@ -953,7 +989,7 @@ class _CreateLandViewState extends State<CreateLandView> {
     };
 
     final step1Title = switch (_planType) {
-      'spaylater' => 'What is this SPayLater Order?',
+      'spaylater' => 'What is this PayLater order?',
       'savings' => 'What are you Saving For?',
       _ => 'What is this Loan?',
     };
@@ -987,7 +1023,7 @@ class _CreateLandViewState extends State<CreateLandView> {
               Text('Plan type', style: tt.labelLarge),
               const SizedBox(height: 8),
               OrchardSegmentedTabs(
-                labels: const ['Loan', 'SPayLater', 'Savings'],
+                labels: const ['Loan', 'PayLater', 'Savings'],
                 selectedIndex: modeIndex,
                 onSelected: (i) {
                   _switchPlanType(
@@ -996,11 +1032,61 @@ class _CreateLandViewState extends State<CreateLandView> {
                       2 => 'savings',
                       _ => 'loan',
                     },
-                    existingHub: controller.spayLaterHub,
+                    existingHub: controller.payLaterHub(_provider),
                   );
                 },
               ),
-              if (_planType != 'savings') ...[
+              if (_planType == 'spaylater') ...[
+                const SizedBox(height: 16),
+                Text('PayLater provider', style: tt.labelLarge),
+                const SizedBox(height: 8),
+                OrchardSegmentedTabs(
+                  labels: const ['Shopee', 'TikTok', 'Other'],
+                  selectedIndex: _providerIndex,
+                  onSelected: (index) {
+                    if (_providerIndex == index) return;
+                    setState(() {
+                      _providerIndex = index;
+                      _configurePayLater(_hub(controller));
+                      _onPlanInputChanged();
+                    });
+                  },
+                ),
+                if (_providerIndex == 2) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _otherProviderController,
+                    focusNode: _providerFocus,
+                    maxLength: 40,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: InputDecoration(
+                      labelText: 'Provider name',
+                      hintText: 'e.g. Atome',
+                      errorText: _showProviderError && _provider.isEmpty
+                          ? 'Enter another provider or select Shopee or TikTok.'
+                          : null,
+                    ),
+                    onChanged: (_) => setState(() {
+                      _plantedSuccess = false;
+                      final hub = _hub(controller);
+                      if (hub != null && hub.billingDay != _billingDay) {
+                        _billingDay = hub.billingDay;
+                        _firstDueDate = InstallmentCalculator.addMonthsClamped(DateTime.now(), 1, _billingDay);
+                      }
+                    }),
+                  ),
+                ],
+                if (existingHub == null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _provider.isEmpty
+                        ? 'Use the same name to group future orders together.'
+                        : 'Orders go to your $_providerLabel Hub. Each provider has its own bills.',
+                    style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                ],
+              ],
+              if (_planType == 'loan' || _isShopee) ...[
                 const SizedBox(height: 12),
                 Container(
                   padding: const EdgeInsets.all(12),
@@ -1018,7 +1104,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Import from Shopee or GCash',
+                              _isShopee ? 'Import from Shopee SPayLater' : 'Import from Shopee or GCash',
                               style: tt.titleSmall,
                             ),
                           ),
@@ -1038,9 +1124,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                             onPressed: () async {
                               final imported = await showBillScreenshotImportDialog(
                                 context,
-                                targetLand: _planType == 'spaylater'
-                                    ? controller.spayLaterHub
-                                    : null,
+                                targetLand: existingHub,
                                 initialProvider: _planType == 'spaylater'
                                     ? 'spaylater'
                                     : _selectedPreset == 'GLoan'
@@ -1063,9 +1147,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                             onPressed: () async {
                               final imported = await showBillScreenshotImportDialog(
                                 context,
-                                targetLand: _planType == 'spaylater'
-                                    ? controller.spayLaterHub
-                                    : null,
+                                targetLand: existingHub,
                                 initialProvider: _planType == 'spaylater'
                                     ? 'spaylater'
                                     : _selectedPreset == 'GLoan'
@@ -1090,7 +1172,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                   ),
                 ),
               ],
-              if (_planType == 'spaylater' && controller.spayLaterHub != null) ...[
+              if (existingHub != null) ...[
                 const SizedBox(height: 12),
                 Container(
                   padding: const EdgeInsets.all(12),
@@ -1105,12 +1187,12 @@ class _CreateLandViewState extends State<CreateLandView> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'SPayLater uses one shared hub (${controller.spayLaterHub!.name}). New items below will be added to it automatically.',
+                          'New $_providerLabel orders will be added to ${existingHub.name}.',
                           style: tt.bodySmall?.copyWith(color: cs.onSurface),
                         ),
                       ),
                       TextButton(
-                        onPressed: () => context.go('/lands/${controller.spayLaterHub!.id}'),
+                        onPressed: () => context.go('/lands/${existingHub.id}'),
                         child: const Text('View Hub →'),
                       ),
                     ],
@@ -1120,9 +1202,7 @@ class _CreateLandViewState extends State<CreateLandView> {
               const SizedBox(height: 14),
               Text(
                 _planType == 'spaylater'
-                    ? (controller.spayLaterHub != null
-                        ? 'Order title (added to your hub)'
-                        : 'SPayLater hub or first order name')
+                    ? 'Order title'
                     : _planType == 'savings'
                         ? 'Name your savings goal'
                         : 'Name your loan',
@@ -1167,7 +1247,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                   controller: _shopNameController,
                   onChanged: (_) => setState(() {}),
                   decoration: const InputDecoration(
-                    hintText: 'e.g. Shopee Mall, Beyond the Box',
+                    hintText: 'e.g. Beyond the Box',
                     prefixIcon: Icon(Icons.storefront_outlined, size: 18),
                   ),
                 ),
@@ -1206,10 +1286,10 @@ class _CreateLandViewState extends State<CreateLandView> {
               ),
               const SizedBox(height: 18),
               if (_planType == 'spaylater') ...[
-                Text('Grand SPayLater Bazaar', style: tt.titleMedium),
+                Text('PayLater Bazaar', style: tt.titleMedium),
                 const SizedBox(height: 2),
                 Text(
-                  'SPayLater gets its own single, full-width marketplace island that grows as you and your friends pay off orders.',
+                  'Each provider gets a marketplace island that grows as you and your friends pay off orders.',
                   style: tt.bodySmall,
                 ),
               ] else ...[
@@ -1510,20 +1590,21 @@ class _CreateLandViewState extends State<CreateLandView> {
         children: [
           const _StepBadgeHeader(
             step: '2',
-            title: 'SPayLater Order & Plan',
+            title: 'PayLater Order & Plan',
             trailing: 'Buy now, pay later',
           ),
           const SizedBox(height: 12),
-          const _InfoBanner(
+          _InfoBanner(
             icon: Icons.shopping_bag_outlined,
-            text:
-                'Shopee PH SPayLater: Buy Now, Pay Next Month or 3, 6, 12 mos · 0%–3.95%/mo interest · 0%–7% processing/DST fee · Statement generated 10 days before due date.',
+            text: _isShopee
+                ? 'Use the terms on your Shopee SPayLater bill. The estimated statement date is 10 days before payment is due.'
+                : 'Enter the installment amount, fees and due date shown by $_providerLabel. Bills are grouped by due month.',
           ),
           const SizedBox(height: 16),
           _buildProductsItemizer(
             context,
             title: 'Products in this order',
-            subtitle: 'Add the item(s) you checked out with SPayLater',
+            subtitle: 'Add the items you bought with $_providerLabel',
           ),
           const SizedBox(height: 14),
           Text('Order subtotal / product price', style: tt.labelLarge),
@@ -1600,7 +1681,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                     children: [
                       Text('0% Interest Promo', style: tt.titleSmall),
                       Text(
-                        'Toggle on if checked out with a Shopee 0% SPayLater voucher',
+                        'Turn on if your order has no interest',
                         style: tt.bodySmall,
                       ),
                     ],
@@ -1622,44 +1703,47 @@ class _CreateLandViewState extends State<CreateLandView> {
           const SizedBox(height: 16),
           _buildMonthlyAndRatesSection(context, showFeeMode: false),
           const SizedBox(height: 16),
-          // Shopee Billing Cycle (5th or 15th)
-          Text('SPayLater monthly due day', style: tt.labelLarge),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final day in const [5, 15])
+          if (_isShopee) ...[
+            Text('SPayLater monthly due day', style: tt.labelLarge),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final day in const [5, 15])
+                  OrchardFilterChip(
+                    label: '${formatOrdinalDay(day)} of month',
+                    selected: _billingDay == day,
+                    onTap: () => setState(() {
+                      _billingDay = day;
+                      _firstDueDate = InstallmentCalculator.suggestFirstSpayLaterDueDate(day);
+                    }),
+                  ),
                 OrchardFilterChip(
-                  label: '${formatOrdinalDay(day)} of month',
-                  selected: _billingDay == day,
-                  onTap: () => setState(() {
-                    _billingDay = day;
-                    _firstDueDate = InstallmentCalculator.suggestFirstSpayLaterDueDate(day);
-                  }),
+                  label: 'Custom (${formatOrdinalDay(_billingDay)})',
+                  selected: _billingDay != 5 && _billingDay != 15,
+                  onTap: _pickFirstDueDate,
                 ),
-              OrchardFilterChip(
-                label: 'Custom (${formatOrdinalDay(_billingDay)})',
-                selected: _billingDay != 5 && _billingDay != 15,
-                onTap: _pickFirstDueDate,
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
           _buildDueDateRow(context, label: 'First billing due date'),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Icon(Icons.receipt_long_outlined, size: 15, color: cs.tertiary),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  'Statement generated: ${formatMonthDayYear(_statementDateIso)} (10 days before due)',
-                  style: tt.bodySmall?.copyWith(color: cs.tertiary),
+          if (_isShopee) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Icon(Icons.receipt_long_outlined, size: 15, color: cs.tertiary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Statement generated: ${formatMonthDayYear(_statementDateIso)} (10 days before due)',
+                    style: tt.bodySmall?.copyWith(color: cs.tertiary),
+                  ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
+          ],
           const SizedBox(height: 16),
           _buildSummaryBox(context, calc),
         ],
@@ -1776,7 +1860,7 @@ class _CreateLandViewState extends State<CreateLandView> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final heading = switch (_planType) {
-      'spaylater' => 'Choose SPayLater installment option',
+      'spaylater' => 'Choose an installment option',
       'savings' => 'Choose target saving timeline',
       _ => 'Choose repayment term',
     };
@@ -1798,7 +1882,7 @@ class _CreateLandViewState extends State<CreateLandView> {
             for (final months in terms)
               _InstallmentOptionCard(
                 width: isDesktop ? 166 : 148,
-                title: _planType == 'spaylater' && months == 1
+                title: _isShopee && months == 1
                     ? 'Pay Next Month'
                     : months == 1
                         ? '1 Month'
@@ -1946,7 +2030,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                     }),
                     decoration: InputDecoration(
                       suffixText: '%/mo',
-                      hintText: _planType == 'spaylater' ? '3.95' : '0',
+                      hintText: _isShopee ? '3.95' : '0',
                     ),
                   ),
                 ],
@@ -1958,7 +2042,7 @@ class _CreateLandViewState extends State<CreateLandView> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    _planType == 'spaylater' ? 'Processing / DST (%)' : 'Processing fee (%)',
+                    _isShopee ? 'Processing / DST (%)' : 'Processing fee (%)',
                     style: tt.labelMedium,
                   ),
                   const SizedBox(height: 4),
@@ -2124,7 +2208,7 @@ class _CreateLandViewState extends State<CreateLandView> {
               style: tt.bodySmall?.copyWith(color: cs.error),
             ),
           ],
-          if (_planType == 'spaylater') ...[
+          if (_isShopee) ...[
             const SizedBox(height: 6),
             Text(
               'Late payment fee reference: 2.5%–5%/mo on overdue amounts (not added unless missed).',

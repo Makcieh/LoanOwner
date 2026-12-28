@@ -135,7 +135,7 @@ class DemoWorldStore {
       QuestItem(
         id: 'q_first_land',
         title: 'Claim Your First Land',
-        description: 'Create your first loan, SPayLater, or savings plot on the map',
+        description: 'Create your first loan, PayLater, or savings plot on the map',
         iconKey: 'agriculture',
         xpReward: 150,
         currentProgress: 0,
@@ -593,9 +593,10 @@ class DemoWorldStore {
     final self = _selfCaretaker;
     final nowIso = DateTime.now().toUtc().toIso8601String();
 
-    // Single SPayLater Hub: merge new orders into the existing SPayLater land if present
+    final provider = PayLaterProvider.normalize(lenderName);
     if (resolvedPlanType == 'spaylater') {
-      final existingHub = lands.where((l) => l.isSpayLater).firstOrNull;
+      final existingHub = lands.where((l) =>
+          l.isPayLater && l.payLaterProvider.toLowerCase() == provider.toLowerCase()).firstOrNull;
       if (existingHub != null) {
         final primaryOrderOwnerId =
             owners.where((o) => o.shareAmount > 0).firstOrNull?.caretakerId ?? self.id;
@@ -746,7 +747,7 @@ class DemoWorldStore {
       planType: resolvedPlanType,
       planetType: resolvedPlanet,
       externalLoanId: externalLoanId.trim(),
-      lenderName: resolvedLender,
+      lenderName: resolvedPlanType == 'spaylater' ? provider : resolvedLender,
       startDate: startDate.trim(),
       protectionFeeRate: protectionFeeRate,
       protectionFeeAmount: roundPesos(protectionFeeAmount),
@@ -772,7 +773,7 @@ class DemoWorldStore {
       dueDate: cleanDue,
       firstDueDate: cleanDue,
       dueDateLabel: resolvedPlanType == 'savings' && resolvedMonthly == 0 ? 'Anytime' : formatMonthDay(cleanDue),
-      statementDate: resolvedPlanType == 'spaylater'
+      statementDate: resolvedPlanType == 'spaylater' && provider == PayLaterProvider.shopee
           ? InstallmentCalculator.toIsoDate(
               InstallmentCalculator.subtractDays(
                 InstallmentCalculator.parseDate(cleanDue),
@@ -953,6 +954,9 @@ class DemoWorldStore {
     final nowIso = DateTime.now().toUtc().toIso8601String();
 
     var idx = landId != null ? lands.indexWhere((l) => l.id == landId) : -1;
+    if (idx >= 0 && ((isSpayLater && !lands[idx].isSpayLater) || (!isSpayLater && lands[idx].isPayLater))) {
+      throw StateError('This import does not match the selected PayLater provider.');
+    }
     if (idx == -1 && isSpayLater) {
       idx = lands.indexWhere((l) => l.isSpayLater);
     }
@@ -1257,7 +1261,7 @@ class DemoWorldStore {
         defaultRate: land.isZeroInterest ? 0 : land.interestRate,
         defaultFeeRate: land.processingFeeRate,
         defaultZeroInterest: land.isZeroInterest,
-        feeMode: land.isSpayLater ? 'added' : land.processingFeeMode,
+        feeMode: land.isPayLater ? 'added' : land.processingFeeMode,
         defaultDue: land.dueDate,
         nowIso: nowIso,
       ),
@@ -1275,8 +1279,8 @@ class DemoWorldStore {
     if (idx == -1) throw StateError('Land not found');
     final land = lands[idx];
     if (!land.products.any((p) => p.id == productId)) return land;
-    if (land.isSpayLater && land.products.length <= 1) {
-      throw StateError('Keep at least 1 order in your SPayLater Hub, or delete the land.');
+    if (land.isPayLater && land.products.length <= 1) {
+      throw StateError('Keep at least 1 order in your PayLater hub, or delete the land.');
     }
     final remaining = land.products.where((p) => p.id != productId).toList();
     var updated = land.copyWith(products: remaining);
@@ -1380,7 +1384,7 @@ class DemoWorldStore {
 
     for (final p in land.products) {
       final financed =
-          roundPesos(land.isSpayLater ? math.max(0.0, p.amount + p.shippingFee - p.voucherDiscount) : p.amount);
+          roundPesos(land.isPayLater ? math.max(0.0, p.amount + p.shippingFee - p.voucherDiscount) : p.amount);
       final itemTotal = p.effectiveTotalAmount;
       final itemRemTerms = p.remainingInstallments;
       final itemMonthly = p.effectiveMonthlyDue;
@@ -1409,8 +1413,9 @@ class DemoWorldStore {
       }
     }
 
-    final projectedBills = !land.isSavings && (land.isSpayLater || storedBills.isNotEmpty || land.products.isNotEmpty)
+    final projectedBills = !land.isSavings && (land.isPayLater || storedBills.isNotEmpty || land.products.isNotEmpty)
         ? InstallmentCalculator.buildMonthlyBills(
+            usesShopeeBilling: land.isSpayLater,
             planType: land.planType,
             billingDay: land.billingDay,
             defaultDueDate: earliestDue,
@@ -1577,7 +1582,7 @@ class DemoWorldStore {
         : land.bills.where((b) => !b.isPaid).firstOrNull;
     if (ownerPayments != null) {
       if (targetBill == null || targetBill.isPaid || targetBill.remainingAmount != appliedAmount ||
-          billMonth == null || !land.isSpayLater || appliedAmount != safeAmount ||
+          billMonth == null || !land.isPayLater || appliedAmount != safeAmount ||
           !mapEquals(unpaidBillShares(land, targetBill, payments), shares)) {
         throw StateError('The unpaid shares changed. Review the bill again.');
       }
@@ -1753,7 +1758,7 @@ class DemoWorldStore {
         return o;
       }).toList();
       final bills = land.bills.map((b) {
-        if (!land.isSpayLater || b.billMonth != payment.billMonth) return b;
+        if (!land.isPayLater || b.billMonth != payment.billMonth) return b;
         final paid = roundPesos(math.max(0, b.paidAmount - payment.amount));
         final overdue = b.dueDate.compareTo(InstallmentCalculator.toIsoDate(DateTime.now())) < 0;
         return b.copyWith(paidAmount: paid, status: overdue ? 'overdue' : paid > 0 ? 'partial' : 'unpaid');
@@ -1766,12 +1771,12 @@ class DemoWorldStore {
         termMonths: land.termMonths,
         firstDueDate: land.effectiveFirstDueDate,
         billingDay: land.billingDay,
-        bills: land.isSpayLater ? bills : null,
+        bills: land.isPayLater ? bills : null,
       );
       lands = [...lands]..[lIdx] = land.copyWith(
           paidAmount: newPaid,
           bills: bills,
-          monthlyDue: land.isSpayLater ? bills.where((b) => !b.isPaid).firstOrNull?.remainingAmount : null,
+          monthlyDue: land.isPayLater ? bills.where((b) => !b.isPaid).firstOrNull?.remainingAmount : null,
           dueDate: nextDue,
           dueDateLabel: formatMonthDay(nextDue),
           owners: updatedOwners,
@@ -2024,7 +2029,7 @@ class DemoWorldStore {
             timeLabel: formatMonthDay(land.dueDate),
             title: '${land.name} is $whenText',
             body:
-                'Scheduled ${land.isSpayLater ? 'SPayLater bill' : 'installment'} of ${formatPeso(amountDue)} on ${formatMonthDay(land.dueDate)}.',
+                'Scheduled ${land.isPayLater ? 'PayLater bill' : 'installment'} of ${formatPeso(amountDue)} on ${formatMonthDay(land.dueDate)}.',
             amountLabel: '${formatPeso(amountDue)} due',
             actorInitials: '',
             iconKey: 'schedule',

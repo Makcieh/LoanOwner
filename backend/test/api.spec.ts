@@ -658,6 +658,54 @@ describe('LoanOwner v0.1 Cloudflare Workers + D1 API', () => {
     expect(sloanAddJson.land.owners.find((o) => o.caretakerId === carlo.id)?.shareAmount).toBe(3000);
   }, 15000);
 
+  it('keeps PayLater providers, statement months, imports and All paid balances separate', async () => {
+    const signup = await apiFetch('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ fullName: 'Provider Tester', email: 'providers@example.com', password: 'password123' }),
+    });
+    const { token } = await signup.json() as { token: string };
+    const post = (path: string, payload: unknown) =>
+      apiFetch(path, { method: 'POST', body: JSON.stringify(payload) }, token);
+    type Hub = { id: string; lenderName: string; totalAmount: number; paidAmount: number;
+      owners: { caretakerId: string }[]; bills: { billMonth: string; statementDate: string | null }[] };
+    const create = async (lenderName?: string) => {
+      const res = await post('/api/lands', {
+        name: 'Headphones', planType: 'spaylater', lenderName, totalAmount: 600, monthlyDue: 300,
+        termMonths: 2, dueDate: '2027-02-12', billingDay: 12,
+        products: [{ name: 'Headphones', amount: 600, totalAmount: 600, monthlyDue: 300, termMonths: 2 }],
+      });
+      expect([200, 201]).toContain(res.status);
+      return (await res.json() as { land: Hub }).land;
+    };
+    const tiktok = await create('TikTok');
+    const custom = await create('My  Store');
+    const other = await create('Second Store');
+    expect(tiktok.bills[0]).toMatchObject({ billMonth: '2027-02', statementDate: null });
+    expect((await create(' my STORE ')).id).toBe(custom.id);
+    expect((await create('TikTok PayLater')).id).toBe(tiktok.id);
+
+    const imported = { provider: 'spaylater', items: [{ name: 'Bag', amount: 200, dueDate: '2027-02-15' }] };
+    expect((await post('/api/lands/import-bill', { ...imported, landId: tiktok.id })).status).toBe(400);
+    const result = await post('/api/lands/import-bill', imported);
+    expect(result.status).toBe(201);
+    const { land: shopee } = await result.json() as { land: Hub };
+    expect(new Set([shopee.id, tiktok.id, custom.id, other.id]).size).toBe(4);
+    expect(shopee.bills[0].billMonth).toBe('2027-01');
+    expect((await create('Shopee')).id).toBe(shopee.id);
+    expect((await create()).id).toBe(shopee.id);
+
+    const paid = await post('/api/payments', {
+      landId: tiktok.id, amount: 600, billMonth: '2027-02', method: 'GCash',
+      ownerPayments: { [tiktok.owners[0].caretakerId]: 600 },
+    });
+    expect(paid.status).toBe(201);
+    const { lands } = await (await apiFetch('/api/lands', {}, token)).json() as { lands: Hub[] };
+    expect(lands).toHaveLength(4);
+    expect(lands.find(l => l.id === tiktok.id)?.paidAmount).toBe(600);
+    expect(lands.filter(l => l.id !== tiktok.id).every(l => l.paidAmount === 0)).toBe(true);
+    expect(lands.find(l => l.id === custom.id)?.totalAmount).toBe(1200);
+  }, 15000);
+
   it('settles just the unpaid monthly shares together and restores a deleted share', async () => {
     const signup = await apiFetch('/api/auth/signup', {
       method: 'POST',

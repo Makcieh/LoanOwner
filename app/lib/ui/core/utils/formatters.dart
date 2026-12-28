@@ -105,7 +105,7 @@ String formatMonthYear(int year, int month) {
 
 String planTypeLabel(String planType) {
   return switch (planType) {
-    'spaylater' => 'SPayLater',
+    'spaylater' => 'PayLater',
     'savings' => 'Savings',
     _ => 'Loan',
   };
@@ -133,7 +133,7 @@ String structureDisplayName(String structureType) {
     case 'orchard':
       return 'Orchard / Market';
     case 'spaylater':
-      return 'SPayLater Bazaar';
+      return 'PayLater Bazaar';
     default:
       return 'Land Plot';
   }
@@ -150,7 +150,7 @@ String structureSubtitle(String structureType) {
     case 'orchard':
       return 'Savings & group goals';
     case 'spaylater':
-      return 'Single hub for all SPayLater orders';
+      return 'One hub per PayLater provider';
     default:
       return 'Custom goal plot';
   }
