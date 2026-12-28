@@ -73,6 +73,12 @@ From **Build** or **Create Land**, choose **Scan / Import Bill**. Select the mat
 
 Use **Upload** to select your screenshots, then scan. Check the extracted amounts, dates, and installment counts against your statement before saving. If a scan stalls, cancel and retry with a clearer crop, switch to **Paste text**, or enter the details manually.
 
+### Upload progress and scanner limits
+
+The web app shows image transfer progress, then switches to scanning. You can cancel without losing the selected screenshots. **Upload** shows the shared project limits and daily reset in local time. The count covers requests recorded by LoanOwner since the displayed time, including retries. Google can count requests differently, and other apps may share the same project.
+
+If Gemini reports a wait time or a daily limit, image scans pause across the app. **Paste text** remains available and uses no image requests. When hosting your own instance, check [Google AI Studio](https://aistudio.google.com/rate-limit) and set the displayed limits in [scanner_usage.ts](backend/src/utils/scanner_usage.ts) to match your model and tier.
+
 ### Scan a TikTok statement across multiple screenshots
 
 1. Open **Build → PayLater → TikTok → Scan / Import Bill** or **Scan Bill** in your TikTok hub.

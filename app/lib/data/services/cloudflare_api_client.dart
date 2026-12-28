@@ -3,12 +3,40 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../domain/models/models.dart';
 import '../../ui/core/utils/formatters.dart';
+import 'scan_upload.dart' if (dart.library.js_interop) 'scan_upload_web.dart';
+
+class ScannerUsage {
+  const ScannerUsage({
+    required this.dailyLimit, required this.minuteLimit, required this.requests,
+    required this.resetAt, required this.startedAt, required this.retryAfterSeconds,
+  });
+
+  final int dailyLimit;
+  final int minuteLimit;
+  final int requests;
+  final DateTime resetAt;
+  final DateTime? startedAt;
+  final int retryAfterSeconds;
+
+  static ScannerUsage? fromJson(dynamic data) {
+    if (data is! Map<String, dynamic>) return null;
+    return ScannerUsage(
+      dailyLimit: data['dailyLimit'] as int,
+      minuteLimit: data['minuteLimit'] as int,
+      requests: data['requests'] as int,
+      resetAt: DateTime.fromMillisecondsSinceEpoch(data['resetAt'] as int),
+      startedAt: data['startedAt'] == null ? null : DateTime.fromMillisecondsSinceEpoch(data['startedAt'] as int),
+      retryAfterSeconds: data['retryAfterSeconds'] as int? ?? 0,
+    );
+  }
+}
 
 class ApiException implements Exception {
-  const ApiException(this.message, {this.statusCode});
+  const ApiException(this.message, {this.statusCode, this.usage});
 
   final String message;
   final int? statusCode;
+  final ScannerUsage? usage;
 
   @override
   String toString() => 'ApiException($statusCode): $message';
@@ -67,7 +95,7 @@ class CloudflareApiClient {
       return decoded;
     }
     final errMsg = decoded['error'] as String? ?? 'Request failed (${response.statusCode})';
-    throw ApiException(errMsg, statusCode: response.statusCode);
+    throw ApiException(errMsg, statusCode: response.statusCode, usage: ScannerUsage.fromJson(decoded['usage']));
   }
 
   Future<(String, UserProfile)> signIn({required String email, required String password}) async {
@@ -234,10 +262,10 @@ class CloudflareApiClient {
     return LandPlot.fromJson(data['land'] as Map<String, dynamic>);
   }
 
-  Future<bool> fetchScannerVisionConfigured() async {
+  Future<({bool configured, ScannerUsage? usage})> fetchScannerStatus() async {
     final res = await _client.get(_uri('/api/scanner/status'), headers: _headers());
     final data = _decodeResponse(res);
-    return data['visionConfigured'] as bool? ?? false;
+    return (configured: data['visionConfigured'] as bool? ?? false, usage: ScannerUsage.fromJson(data['usage']));
   }
 
   Future<ScannedBillResult> parseBillRemote({
@@ -245,6 +273,7 @@ class CloudflareApiClient {
     String? rawText,
     List<({String base64, String mimeType})> images = const [],
     Future<void>? cancelScan,
+    void Function(double)? onUpload,
   }) async {
     final abort = Completer<void>();
     void stopRequest() {
@@ -270,7 +299,10 @@ class CloudflareApiClient {
     final timeout = images.isEmpty
         ? const Duration(seconds: 5)
         : Duration(seconds: providerHint == 'gloan' ? 35 : 65);
-    final res = await _client.send(request).then(http.Response.fromStream).timeout(
+    final pending = images.isNotEmpty && onUpload != null
+        ? sendScan(_client, request, onUpload)
+        : _client.send(request).then(http.Response.fromStream);
+    final res = await pending.timeout(
       timeout,
       onTimeout: () {
         stopRequest();

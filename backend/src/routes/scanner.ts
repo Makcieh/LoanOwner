@@ -1,5 +1,6 @@
 import { readTikTokStatement, readTikTokText, StatementError, TIKTOK_PROMPT, TIKTOK_PAGE_SCHEMA } from '../utils/tiktok_statement';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
+import { readScannerLimit, recordUsage, scannerUsage, ScannerLimit } from '../utils/scanner_usage';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/require_auth';
 import type { AppEnv } from '../types';
@@ -569,14 +570,14 @@ function normalizeGeminiPayload(
 type ScanImage = NonNullable<z.infer<typeof parseBillRequestSchema>['images']>[number];
 
 class PageScanError extends Error {
-  constructor(message: string, readonly status: 429 | 502 | 504) {
+  constructor(message: string, readonly status: 502 | 504) {
     super(message);
   }
 }
 
 // One bounded request per page. A slow response can be retried without sending
 // every other screenshot again. Never import an incomplete set on a timeout.
-async function scanTikTokPage(image: ScanImage, index: number, apiKey: string, cancelled: AbortSignal) {
+async function scanTikTokPage(image: ScanImage, index: number, apiKey: string, cancelled: AbortSignal, db: D1Database) {
   const input = [
     { type: 'text', text: TIKTOK_PROMPT },
     { type: 'image', data: image.base64.replace(/^data:image\/[a-z]+;base64,/i, ''),
@@ -586,6 +587,8 @@ async function scanTikTokPage(image: ScanImage, index: number, apiKey: string, c
   // parallel screenshots. Keep the second attempt smaller to reserve upload time.
   const attempts = [27_000, 21_000];
   for (const [attempt, timeout] of attempts.entries()) {
+    cancelled.throwIfAborted();
+    await recordUsage(db, 1);
     cancelled.throwIfAborted();
     const deadline = AbortSignal.timeout(timeout);
     const started = Date.now();
@@ -603,8 +606,8 @@ async function scanTikTokPage(image: ScanImage, index: number, apiKey: string, c
       });
       status = response.status;
       if (!response.ok) {
+        if (status === 429) throw await readScannerLimit(response);
         await response.body?.cancel();
-        if (status === 429) throw new PageScanError('Scanner rate limit reached. Wait a moment or use Paste text.', 429);
         if (status === 401 || status === 403) throw new PageScanError('Scanner access failed. Use Paste text for now.', 502);
         if (status < 500 && status !== 408) {
           throw new PageScanError(`Screenshot ${index + 1} could not be processed. Try a clearer crop or use Paste text.`, 502);
@@ -617,7 +620,7 @@ async function scanTikTokPage(image: ScanImage, index: number, apiKey: string, c
         if (Array.isArray(page?.rows)) return page;
       }
     } catch (e) {
-      if (e instanceof PageScanError || cancelled.aborted) throw e;
+      if (e instanceof ScannerLimit || e instanceof PageScanError || cancelled.aborted) throw e;
       if (deadline.aborted && attempt === attempts.length - 1) {
         throw new PageScanError(`Screenshot ${index + 1} timed out after a retry. Crop that page or use Paste text. Your images are still selected.`, 504);
       }
@@ -630,11 +633,20 @@ async function scanTikTokPage(image: ScanImage, index: number, apiKey: string, c
   throw new PageScanError(`Unable to read screenshot ${index + 1}. Retry with a clearer image or use Paste text.`, 502);
 }
 
+async function limited(c: Context<AppEnv>, limit: ScannerLimit) {
+  if (limit.retryAt > Date.now()) await recordUsage(c.env.DB, 0, limit.retryAt);
+  const usage = await scannerUsage(c.env.DB);
+  if (usage.retryAfterSeconds) c.header('Retry-After', String(usage.retryAfterSeconds));
+  return c.json({ error: limit.message + ' Use Paste text to continue.', usage }, 429);
+}
+
 export const scannerRoutes = new Hono<AppEnv>();
 scannerRoutes.use('*', requireAuth);
 
-scannerRoutes.get('/status', (c) => {
+scannerRoutes.get('/status', async (c) => {
+  c.header('Cache-Control', 'no-store');
   return c.json({
+    usage: await scannerUsage(c.env.DB),
     visionConfigured: getGeminiApiKey(c.env) !== null,
     model: GEMINI_VISION_MODEL,
     supportedProviders: ['spaylater', 'tiktok', 'sloan', 'gloan'],
@@ -685,17 +697,24 @@ scannerRoutes.post('/parse-bill', async (c) => {
     );
   }
 
+  const usage = await scannerUsage(c.env.DB);
+  if (usage.retryAfterSeconds > 0) {
+    c.header('Retry-After', String(usage.retryAfterSeconds));
+    return c.json({ error: 'Image scanner rate limit reached. Use Paste text to continue.', usage }, 429);
+  }
+
   if (providerHint === 'tiktok') {
     if (!images?.length) return c.json({ error: 'Choose a statement screenshot.' }, 400);
     const stop = new AbortController();
     const signal = AbortSignal.any([stop.signal, c.req.raw.signal]);
     try {
       // The request schema caps this at four pages. Promise.all preserves upload order.
-      const pages = await Promise.all(images.map((img, i) => scanTikTokPage(img, i, apiKey, signal)));
+      const pages = await Promise.all(images.map((img, i) => scanTikTokPage(img, i, apiKey, signal, c.env.DB)));
       const result = readTikTokStatement({ pages }, images.length);
       return c.json({ source: 'gemini-vision', model: GEMINI_VISION_MODEL, visionConfigured: true, result });
     } catch (error) {
       stop.abort();
+      if (error instanceof ScannerLimit) return limited(c, error);
       if (error instanceof StatementError) return c.json({ error: error.message }, 422);
       if (error instanceof PageScanError) return c.json({ error: error.message }, error.status);
       return c.json({ error: 'TikTok scan interrupted. Retry or use Paste text.' }, 502);
@@ -718,6 +737,7 @@ scannerRoutes.post('/parse-bill', async (c) => {
 
   // Bound both the connection and the response body read. Leave time for
   // uploading the screenshot and delivering the error to the Flutter client.
+  await recordUsage(c.env.DB, 1);
   const deadline = AbortSignal.timeout(isGLoan ? 25_000 : 50_000);
   let geminiRes: Response;
   let interactionJson: unknown;
@@ -756,18 +776,17 @@ scannerRoutes.post('/parse-bill', async (c) => {
         status: geminiRes.status,
       })
     );
+    if (geminiRes.status === 429) return limited(c, await readScannerLimit(geminiRes));
     const userMessage =
       geminiRes.status === 401 || geminiRes.status === 403
         ? 'Gemini API key was rejected. Verify GEMINI_API_KEY in Cloudflare Worker secrets.'
-        : geminiRes.status === 429
-          ? 'Gemini OCR rate limit reached. Wait a moment and retry, or use Paste Bill Text.'
-          : 'Could not scan screenshot right now. Please try a clearer screenshot or use Paste Bill Text.';
+        : 'Could not scan screenshot right now. Please try a clearer screenshot or use Paste Bill Text.';
     return c.json(
       {
         error: userMessage,
         visionConfigured: true,
       },
-      geminiRes.status === 429 ? 429 : 502
+      502
     );
   }
 

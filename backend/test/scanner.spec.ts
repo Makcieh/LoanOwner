@@ -1,7 +1,18 @@
 import { env } from 'cloudflare:workers';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { applyD1Migrations } from 'cloudflare:test';
+import { nextReset } from '../src/utils/scanner_usage';
+import { beforeEach, beforeAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { signJwt } from '../src/auth';
 import { scannerRoutes } from '../src/routes/scanner';
+
+beforeAll(async () => {
+  const { TEST_MIGRATIONS } = env as unknown as { TEST_MIGRATIONS: Array<{ name: string; queries: string[] }> };
+  await applyD1Migrations(env.DB, TEST_MIGRATIONS);
+});
+
+beforeEach(async () => {
+  await env.DB.prepare('DELETE FROM scanner_usage').run();
+});
 
 const image = {
   mimeType: 'image/png',
@@ -173,5 +184,50 @@ describe('GLoan screenshot scanning', () => {
     expect(timeout).toHaveBeenCalledWith(25_000);
     expect(response.status).toBe(504);
     expect(await response.text()).toContain('timed out');
+  });
+});
+
+describe('shared image scanner limits', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('resets at midnight Pacific, including DST boundaries', () => {
+    for (const [start, expected] of [
+      ['2026-12-28T07:59Z','2026-12-28T08:00Z'],
+      ['2026-03-08T08:00Z','2026-03-09T07:00Z'],
+      ['2026-11-01T07:00Z','2026-11-02T08:00Z'],
+    ]) expect(nextReset(Date.parse(start))).toBe(Date.parse(expected));
+  });
+
+  it('shares a daily pause across providers without sending more images or blocking text', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+      error: { message: 'secret', details: [{ violations: [{ quotaId: 'RequestsPerDayPerProject' }] }, { retryDelay: '3s' }] },
+    }, {status: 429}));
+    const res = await scan('tiktok');
+    expect(res.status).toBe(429);
+    const body = await res.json<{error: string; usage: {resetAt: number}}>();
+    expect(body.error).toContain('Daily');
+    expect(JSON.stringify(body)).not.toContain('secret');
+    expect(body.usage.resetAt).toBe(nextReset(Date.now()));
+    expect((await scan()).status).toBe(429);
+    const bindings = { ...env, JWT_SECRET: 'test-only-scanner-secret-for-signing', GEMINI_API_KEY: 'test-only' };
+    const token = await signJwt('scanner', 'scanner@example.com', bindings.JWT_SECRET);
+    const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+    const text = await scannerRoutes.request('/parse-bill', {
+      method: 'POST', headers, body: JSON.stringify({rawText: 'Total amount due PHP 120.00', providerHint: 'spaylater'}),
+    }, bindings);
+    expect(text.status).toBe(200);
+    const status = await scannerRoutes.request('/status', {headers}, bindings);
+    expect(await status.json()).toMatchObject({usage: {requests: 1, dailyLimit: 20, minuteLimit: 5}});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves retry guidance on non-TikTok scans', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+      error: { details: [{ retryDelay: '43.1s' }] },
+    }, {status: 429, headers: {'Retry-After': '20'}}));
+    const res = await scan();
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get('Retry-After'))).toBeGreaterThanOrEqual(43);
+    expect(Number(res.headers.get('Retry-After'))).toBeLessThanOrEqual(44);
   });
 });

@@ -494,10 +494,10 @@ class LoanOwnerController extends ChangeNotifier {
     return created;
   }
 
-  Future<bool?> checkVisionScannerAvailable() async {
-    if (!_usingLiveApi) return false;
+  Future<({bool configured, ScannerUsage? usage})?> scannerStatus() async {
+    if (!_usingLiveApi) return (configured: false, usage: null);
     try {
-      return await _api.fetchScannerVisionConfigured().timeout(const Duration(seconds: 5));
+      return await _api.fetchScannerStatus().timeout(const Duration(seconds: 5));
     } catch (_) {
       // A failed status check does not mean that scanning is disabled.
       return null;
@@ -509,6 +509,7 @@ class LoanOwnerController extends ChangeNotifier {
     String? rawText,
     List<({String base64, String mimeType})> images = const [],
     Future<void>? cancelScan,
+    void Function(double)? onUpload,
   }) async {
     if (images.isNotEmpty) {
       if (!_usingLiveApi) {
@@ -521,6 +522,7 @@ class LoanOwnerController extends ChangeNotifier {
         rawText: rawText,
         images: images,
         cancelScan: cancelScan,
+        onUpload: onUpload,
       );
     }
     final trimmed = (rawText ?? '').trim();

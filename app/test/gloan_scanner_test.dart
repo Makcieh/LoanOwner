@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -35,9 +36,11 @@ class _Picker extends ImagePickerPlatform {
 class _ScannerController extends LoanOwnerController {
   _ScannerController(this.api);
   final CloudflareApiClient api;
+  void Function(double)? reportProgress;
+  ScannerUsage? usage;
 
   @override
-  Future<bool> checkVisionScannerAvailable() async => true;
+  Future<({bool configured, ScannerUsage? usage})> scannerStatus() async => (configured: true, usage: usage);
 
   @override
   Future<ScannedBillResult> scanBill({
@@ -45,10 +48,77 @@ class _ScannerController extends LoanOwnerController {
     String? rawText,
     List<({String base64, String mimeType})> images = const [],
     Future<void>? cancelScan,
-  }) => api.parseBillRemote(providerHint: providerHint, images: images, cancelScan: cancelScan);
+    void Function(double)? onUpload,
+  }) {
+    reportProgress = onUpload;
+    return api.parseBillRemote(providerHint: providerHint, images: images, cancelScan: cancelScan);
+  }
 }
 
 void main() {
+  testWidgets('upload progress, scanning, and shared pause keep screenshots and allow text', (tester) async {
+    GoogleFonts.config.allowRuntimeFetching = false;
+    tester.view.physicalSize = const Size(320, 560);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final original = ImagePickerPlatform.instance;
+    addTearDown(() => ImagePickerPlatform.instance = original);
+    ImagePickerPlatform.instance = _Picker();
+    final reply = Completer<http.Response>();
+    final ctrl = _ScannerController(CloudflareApiClient(
+      baseUrl: 'https://loanowner.test',
+      httpClient: MockClient((_) => reply.future),
+    ));
+    final now = DateTime.now();
+    final usage = {
+      'dailyLimit': 20, 'minuteLimit': 5, 'requests': 11,
+      'startedAt': now.subtract(const Duration(hours: 1)).millisecondsSinceEpoch,
+      'resetAt': now.add(const Duration(hours: 2)).millisecondsSinceEpoch,
+    };
+    ctrl.usage = ScannerUsage.fromJson(usage);
+    await tester.pumpWidget(LoanOwnerScope(
+      controller: ctrl,
+      child: MaterialApp(home: Builder(builder: (context) => TextButton(
+        onPressed: () => showBillScreenshotImportDialog(context, initialProvider: 'tiktok', initialTab: 1),
+        child: const Text('Open'),
+      ))),
+    ));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('20 requests per day'), findsOneWidget);
+    await tester.tap(find.text('Choose screenshots'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('starts with 2 requests'), findsOneWidget);
+    await tester.tap(find.text('Scan 2 screenshots'));
+    await tester.pump();
+    ctrl.reportProgress!(0.42);
+    await tester.pump();
+    expect(find.text('Uploading 2 screenshots…'), findsOneWidget);
+    expect(find.text('42%'), findsOneWidget);
+    ctrl.reportProgress!(1);
+    await tester.pump();
+    expect(find.text('Scanning 2 screenshots…'), findsOneWidget);
+    reply.complete(http.Response(jsonEncode({
+      'error': 'Limited', 'usage': {...usage, 'retryAfterSeconds': 45},
+    }), 429));
+    await tester.pumpAndSettle();
+    expect(find.text('Scanner limit reached'), findsOneWidget);
+    expect(find.textContaining('Try again at'), findsOneWidget);
+    expect(find.text('Scan 2 screenshots'), findsNothing);
+    expect(find.text('Screenshots (2/4)'), findsOneWidget);
+    await tester.tap(find.text('Paste bill text'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.tap(find.text('Upload'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 46));
+    await tester.pumpAndSettle();
+    expect(find.text('Scan 2 screenshots'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('Small-screen offline import preserves text across tabs and shows an empty result inline', (
     tester,
   ) async {

@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../data/repositories/loanowner_controller.dart';
 import '../../../data/services/cloudflare_api_client.dart';
@@ -63,6 +65,17 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
   late String _provider;
   final List<_PickedScreenshot> _screenshots = [];
   bool? _visionAvailable;
+  ScannerUsage? _usage;
+  Timer? _refresh;
+  int _statusVersion = 0;
+  bool _limited = false;
+  DateTime? _retryAt;
+  bool _picking = false;
+  int _pickerId = 0;
+  double? _upload;
+  int _reading = 0;
+  int _selected = 0;
+  bool get _paused => _retryAt != null;
   bool get _scanning => _activeScan != null;
   bool _importing = false;
   bool get _isTikTok => _provider == 'tiktok';
@@ -90,6 +103,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
   @override
   void dispose() {
     _activeScan?.complete();
+    _refresh?.cancel();
     _scroll.dispose();
     _rawTextController.dispose();
     _landNameController.dispose();
@@ -99,15 +113,46 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
   Future<void> _checkVisionStatus() async {
     if (!mounted) return;
     final controller = LoanOwnerScope.of(context);
-    final ok = await controller.checkVisionScannerAvailable();
-    if (mounted) {
-      setState(() => _visionAvailable = ok);
+    final version = ++_statusVersion;
+    final status = await controller.scannerStatus();
+    if (mounted && version == _statusVersion && status != null) {
+      setState(() {
+        _visionAvailable = status.configured;
+        _setUsage(status.usage);
+      });
     }
+  }
+
+  void _setUsage(ScannerUsage? usage, {bool limited = false}) {
+    _refresh?.cancel();
+    _usage = usage;
+    final seconds = usage?.retryAfterSeconds ?? 0;
+    _limited = limited || seconds > 0;
+    final now = DateTime.now();
+    _retryAt = seconds > 0 ? now.add(Duration(seconds: seconds)) : null;
+    final next = _retryAt ?? usage?.resetAt;
+    if (next == null || !next.isAfter(now)) return;
+    _refresh = Timer(next.difference(now), () {
+      if (!mounted) return;
+      setState(() {
+        _retryAt = null;
+        _limited = false;
+        _usage = null;
+      });
+      _checkVisionStatus();
+    });
   }
 
   Future<void> _pickScreenshot() async {
     final slots = _maxScreenshots - _screenshots.length;
-    if (slots <= 0) return;
+    if (slots <= 0 || _picking || _scanning) return;
+    final id = ++_pickerId;
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    setState(() {
+      _picking = true;
+      _error = null;
+      _reading = _selected = 0;
+    });
     final provider = _provider;
     try {
       final List<XFile> files;
@@ -124,15 +169,19 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
         );
         files = [?file];
       }
-      if (!mounted || provider != _provider || files.isEmpty) return;
+      if (!mounted || id != _pickerId || provider != _provider || files.isEmpty) return;
       if (files.length > slots) {
         _showError('Select up to $slots more screenshots for this statement.');
         return;
       }
       final picked = <_PickedScreenshot>[];
       for (final file in files) {
+        setState(() {
+          _reading = picked.length + 1;
+          _selected = files.length;
+        });
         final bytes = await file.readAsBytes();
-        if (!mounted || provider != _provider) return;
+        if (!mounted || id != _pickerId || provider != _provider) return;
         // The picker can re-encode an image without changing its original name.
         final mime = switch (bytes) {
           [0x89, 0x50, 0x4e, 0x47, ...] => 'image/png',
@@ -156,8 +205,10 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
         _screenshots.addAll(picked);
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || id != _pickerId) return;
       _showError('Could not read the selected image. Please try another screenshot.');
+    } finally {
+      if (mounted && id == _pickerId) setState(() => _picking = false);
     }
   }
 
@@ -172,15 +223,26 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
   }
 
   Future<void> _runScan(LoanOwnerController controller, {required bool useImages}) async {
-    if (_scanning) return;
+    if (_scanning || _picking || (useImages && _paused)) return;
+    if (_scroll.hasClients) _scroll.jumpTo(0);
     FocusScope.of(context).unfocus();
     final scan = Completer<void>();
     setState(() {
       _activeScan = scan;
+      _upload = useImages && kIsWeb ? 0 : null;
+      if (useImages) _limited = false;
       _error = null;
     });
     try {
+      if (useImages) {
+        // Paint the busy state before the synchronous encoding of large images.
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted || scan.isCompleted) return;
+      }
       final result = await controller.scanBill(
+        onUpload: (value) {
+          if (mounted && _activeScan == scan) setState(() => _upload = value);
+        },
         cancelScan: scan.future,
         providerHint: _provider,
         rawText: useImages ? null : _rawTextController.text,
@@ -231,11 +293,19 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
       });
     } catch (e) {
       if (!mounted || scan.isCompleted) return;
+      if (useImages && e is ApiException && e.statusCode == 429) {
+        ++_statusVersion;
+        setState(() => _setUsage(e.usage ?? _usage, limited: true));
+        if (_scroll.hasClients) _scroll.jumpTo(0);
+        return;
+      }
       final msg = e is ApiException ? e.message : 'Unable to scan right now. Try Paste Bill Text.';
       _showError(msg);
     } finally {
       if (mounted && !scan.isCompleted) {
         setState(() => _activeScan = null);
+        if (useImages && !_limited) _checkVisionStatus();
+
       }
     }
   }
@@ -356,7 +426,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final reviewing = _scanned != null;
-    final choosing = !reviewing && !_scanning;
+    final choosing = !reviewing && !_scanning && !_picking;
     final art = _isTikTok || _provider == 'spaylater'
         ? landStageAssetPath('spaylater', 3)
         : planetStageAssetPath(_provider, 3);
@@ -456,6 +526,10 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
                                   _ImportTabs(selected: _tabIndex, onSelected: _switchTab),
                                   const SizedBox(height: 18),
                                 ],
+                                if (choosing && _tabIndex != 2 && (_limited || (_tabIndex == 1 && _usage != null && _visionAvailable == true))) ...[
+                                  _usagePanel(context),
+                                  const SizedBox(height: 12),
+                                ],
                                 if (_error != null) ...[
                                   Semantics(
                                     liveRegion: true,
@@ -473,8 +547,14 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
                                   ),
                                   const SizedBox(height: 12),
                                 ],
-                                if (_scanning)
-                                  _ScanStatus(images: _tabIndex == 1 ? _screenshots.length : 0, isTikTok: _isTikTok)
+                                if (_picking)
+                                  _ScanStatus(
+                                    title: _selected == 0 ? 'Choose screenshots' : 'Preparing image $_reading of $_selected',
+                                    hint: _selected == 0 ? 'Select images from your device.' : 'Checking file type and size before upload.',
+                                    icon: Icons.photo_library_outlined,
+                                  )
+                                else if (_scanning)
+                                  _scanProgress()
                                 else if (reviewing)
                                   _buildReviewStep(context, controller)
                                 else if (_tabIndex == 0)
@@ -510,7 +590,14 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
     final String label;
     final IconData icon;
     final VoidCallback? action;
-    if (_scanning) {
+    if (_picking) {
+      label = 'Cancel';
+      icon = Icons.close;
+      action = () => setState(() {
+        ++_pickerId;
+        _picking = false;
+      });
+    } else if (_scanning) {
       label = 'Cancel scan';
       icon = Icons.close;
       action = _cancelScan;
@@ -526,7 +613,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
       label = 'Review text';
       icon = Icons.text_snippet_outlined;
       action = _rawTextController.text.trim().isEmpty ? null : () => _runScan(controller, useImages: false);
-    } else if (_visionAvailable == false) {
+    } else if (_visionAvailable == false || _paused) {
       label = 'Paste bill text';
       icon = Icons.content_paste_rounded;
       action = () => _switchTab(2);
@@ -564,7 +651,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
             const SizedBox(width: 10),
           ],
           Expanded(
-            child: _scanning
+            child: _scanning || _picking
                 ? OutlinedButton.icon(onPressed: action, icon: Icon(icon, size: 18), label: Text(label))
                 : FilledButton.icon(
                     onPressed: action,
@@ -632,6 +719,90 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
                 child: SizedBox.expand(child: Image.memory(shot.bytes, fit: BoxFit.contain)),
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _scanProgress() {
+    if (_tabIndex == 2) {
+      return const _ScanStatus(
+        title: 'Reading bill text…',
+        icon: Icons.text_snippet_outlined,
+        hint: 'You’ll review the details before importing.',
+      );
+    }
+    final count = _screenshots.length;
+    final what = '$count ${count == 1 ? 'screenshot' : 'screenshots'}';
+    final progress = _upload;
+    if (progress != null && progress < 1) {
+      return _ScanStatus(
+        title: 'Uploading $what…',
+        icon: Icons.cloud_upload_outlined,
+        progress: progress > 0 ? progress : null,
+        hint: 'Keep this window open. You can cancel without losing your selection.',
+      );
+    }
+    return _ScanStatus(
+      title: progress == null ? 'Uploading and scanning $what…' : 'Scanning $what…',
+      icon: Icons.document_scanner_outlined,
+      hint: _isTikTok
+          ? 'Each screenshot is read separately. Slow pages retry once. You can cancel without losing your selection.'
+          : 'You can cancel and retry without choosing your images again.',
+    );
+  }
+
+  Widget _usagePanel(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final usage = _usage;
+    final retry = _retryAt;
+    final daily = retry != null && usage != null && retry.difference(usage.resetAt).inSeconds.abs() < 5;
+    final time = DateFormat('MMM d, h:mm a');
+    final count = _isTikTok ? _screenshots.length : 1;
+    final accent = _limited ? cs.error : cs.primary;
+    return Semantics(
+      liveRegion: _limited,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(LoanOwnerRadius.md),
+          border: Border.all(color: accent.withValues(alpha: 0.25)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(_limited ? Icons.hourglass_top_rounded : Icons.speed_rounded, size: 19, color: accent),
+              const SizedBox(width: 8),
+              Expanded(child: Text(
+                daily ? 'Daily scan limit reached' : _limited ? 'Scanner limit reached' : 'Shared scanner limits',
+                style: tt.titleSmall?.copyWith(color: accent),
+              )),
+            ]),
+            const SizedBox(height: 5),
+            if (usage != null) ...[
+              Text('${usage.dailyLimit} requests per day · ${usage.minuteLimit} per minute', style: tt.bodyMedium),
+              if (usage.startedAt != null)
+                Text('LoanOwner sent ${usage.requests} since ${time.format(usage.startedAt!)}.', style: tt.bodySmall),
+              if (!daily) Text('Daily reset · ${time.format(usage.resetAt)}', style: tt.bodySmall),
+            ],
+            if (_limited) ...[
+              const SizedBox(height: 6),
+              Text(retry == null
+                  ? 'No retry time was provided. Try later or paste the bill text.'
+                  : daily ? 'Daily reset · ${time.format(usage.resetAt)}' : 'Try again at ${DateFormat('h:mm:ss a').format(retry)}.',
+                  style: tt.bodyMedium),
+              if (_screenshots.isNotEmpty) Text('Your screenshots are still selected.', style: tt.bodySmall),
+              if (!_paused)
+                TextButton(onPressed: () => _switchTab(2), child: const Text('Paste text instead')),
+            ] else if (_isTikTok)
+              Text(count == 0 ? 'Each screenshot uses one request. Retries use more.'
+                  : 'This scan starts with $count ${count == 1 ? 'request' : 'requests'}. Retries use more.',
+                  style: tt.bodySmall),
+            if (!_limited) Text('Paste text uses no image requests.', style: tt.bodySmall),
           ],
         ),
       ),
@@ -1145,39 +1316,33 @@ class _ImportTabs extends StatelessWidget {
 }
 
 class _ScanStatus extends StatelessWidget {
-  const _ScanStatus({required this.images, required this.isTikTok});
-  final int images;
-  final bool isTikTok;
+  const _ScanStatus({required this.title, required this.hint, required this.icon, this.progress});
+  final String title;
+  final String hint;
+  final IconData icon;
+  final double? progress;
 
   @override
   Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 10),
       child: Column(
         children: [
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              images == 0
-                  ? 'Reading bill text…'
-                  : 'Scanning $images ${images == 1 ? 'screenshot' : 'screenshots'}…',
-              style: tt.titleLarge,
-              textAlign: TextAlign.center,
-            ),
-          ),
-          const SizedBox(height: 18),
-          const LinearProgressIndicator(minHeight: 6, borderRadius: BorderRadius.all(Radius.circular(8))),
+          CircleAvatar(radius: 30, backgroundColor: cs.primaryContainer,
+              child: Icon(icon, size: 30, color: cs.onPrimaryContainer)),
           const SizedBox(height: 14),
-          Text(
-            images == 0
-                ? 'You’ll review the details before importing.'
-                : isTikTok
-                    ? 'Each screenshot is read separately. Slow pages retry once. You can cancel without losing your selection.'
-                    : 'You can cancel and retry without choosing your images again.',
-            textAlign: TextAlign.center,
-            style: tt.bodyMedium,
-          ),
+          Semantics(liveRegion: true, child: Text(title, style: tt.titleLarge, textAlign: TextAlign.center)),
+          const SizedBox(height: 18),
+          LinearProgressIndicator(value: progress, minHeight: 7,
+              borderRadius: const BorderRadius.all(Radius.circular(8))),
+          if (progress != null) ...[
+            const SizedBox(height: 6),
+            Text('${(progress! * 100).floor()}%', style: tt.labelLarge),
+          ],
+          const SizedBox(height: 14),
+          Text(hint, textAlign: TextAlign.center, style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
         ],
       ),
     );
