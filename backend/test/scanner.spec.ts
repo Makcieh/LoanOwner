@@ -29,9 +29,11 @@ describe('TikTok PayLater scanning', () => {
   const row = { name: 'Blue notebook', amount: 41.25, current: 2, total: 6, date: 'Oct 5', refund: false };
   const header = { dueDate: '2027-01-05', amountDue: 140.75, totalStatement: 141.30, cycle: 'Nov 20 - Dec 19' };
   function respond(pages: unknown[]) {
-    return vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
-      steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify({ pages }) }] }],
-    }));
+    const mock = vi.spyOn(globalThis, 'fetch');
+    for (const page of pages) {
+      mock.mockResolvedValueOnce(Response.json({ output_text: JSON.stringify(page) }));
+    }
+    return mock;
   }
 
   it('combines overlapping screenshots and respects refunds visible on only one page', async () => {
@@ -44,8 +46,9 @@ describe('TikTok PayLater scanning', () => {
     ]);
     const res = await scan('tiktok', [image, image]);
     const req = JSON.parse(mock.mock.calls[0][1]!.body as string);
-    expect(req.input.filter((p: { type: string }) => p.type === 'image')).toHaveLength(2);
-    expect(req.response_format.schema.required).toEqual(['pages']);
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(req.input.filter((p: { type: string }) => p.type === 'image')).toHaveLength(1);
+    expect(req.response_format.schema.required).toEqual(['rows']);
     expect(res.status).toBe(200);
     const { result } = await res.json<{ result: { items: unknown[]; warnings: string[] } }>();
     expect(result).toMatchObject({
@@ -61,6 +64,56 @@ describe('TikTok PayLater scanning', () => {
     respond([{ ...header, rows: [row, row] }, { rows: [row, { ...row, date: 'Oct 6' }] }]);
     const res = await scan('tiktok', [image, image]);
     expect((await res.json<{ result: { items: unknown[] } }>()).result.items).toHaveLength(3);
+  });
+
+  it('retries only a stalled page and still merges all rows in upload order', async () => {
+    const first = { ...image, base64: image.base64 + 'AAAA' };
+    const deadline = new AbortController();
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal);
+    const mock = vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async (_, options) => new Response(new ReadableStream({
+        start(controller) {
+          options!.signal!.addEventListener('abort', () => controller.error(new Error('timeout')));
+        },
+      })))
+      .mockImplementationOnce(async () => {
+        deadline.abort();
+        return Response.json({ output_text: JSON.stringify({ rows: [row] }) });
+      })
+      .mockResolvedValueOnce(Response.json({ output_text: JSON.stringify({ ...header, rows: [row] }) }));
+    const res = await scan('tiktok', [first, image]);
+    expect(res.status).toBe(200);
+    const bodies = mock.mock.calls.map(call => JSON.parse(call[1]!.body as string));
+    expect(bodies.map(b => b.input[1].data)).toEqual([first.base64, image.base64, first.base64]);
+    expect(bodies[2].model).toBe('gemini-helium');
+    expect(AbortSignal.timeout).toHaveBeenCalledWith(27_000);
+    expect(AbortSignal.timeout).toHaveBeenCalledWith(21_000);
+    expect((await res.json<{result: {items: unknown[]}}>()).result.items).toHaveLength(1);
+  });
+
+  it('does not return a partial statement after both attempts time out', async () => {
+    const mock = vi.spyOn(globalThis, 'fetch');
+    for (let i = 0; i < 2; i++) {
+      const deadline = new AbortController();
+      vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal);
+      mock.mockImplementationOnce(async () => {
+        deadline.abort();
+        throw new Error('timeout');
+      });
+    }
+    const res = await scan('tiktok');
+    expect(res.status).toBe(504);
+    expect(await res.text()).toContain('Screenshot 1');
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry a rate limit or access denial', async () => {
+    const mock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }));
+    expect((await scan('tiktok')).status).toBe(429);
+    expect((await scan('tiktok')).status).toBe(502);
+    expect(mock).toHaveBeenCalledTimes(2);
   });
 
   it('rejects mixed statements and missing amount due', async () => {

@@ -112,12 +112,15 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
     try {
       final List<XFile> files;
       if (_isTikTok && slots > 1) {
-        files = await _picker.pickMultiImage(imageQuality: 90, maxWidth: 1440, limit: slots);
+        files = await _picker.pickMultiImage(
+          imageQuality: 85, maxWidth: 1080, maxHeight: 2560, limit: slots,
+        );
       } else {
         final file = await _picker.pickImage(
           source: ImageSource.gallery,
-          imageQuality: 90,
-          maxWidth: _provider == 'gloan' || _isTikTok ? 1440 : null,
+          imageQuality: _isTikTok ? 85 : 90,
+          maxWidth: _isTikTok ? 1080 : _provider == 'gloan' ? 1440 : null,
+          maxHeight: _isTikTok ? 2560 : null,
         );
         files = [?file];
       }
@@ -471,7 +474,7 @@ class _BillScreenshotImportDialogState extends State<_BillScreenshotImportDialog
                                   const SizedBox(height: 12),
                                 ],
                                 if (_scanning)
-                                  _ScanStatus(images: _tabIndex == 1 ? _screenshots.length : 0)
+                                  _ScanStatus(images: _tabIndex == 1 ? _screenshots.length : 0, isTikTok: _isTikTok)
                                 else if (reviewing)
                                   _buildReviewStep(context, controller)
                                 else if (_tabIndex == 0)
@@ -1142,8 +1145,9 @@ class _ImportTabs extends StatelessWidget {
 }
 
 class _ScanStatus extends StatelessWidget {
-  const _ScanStatus({required this.images});
+  const _ScanStatus({required this.images, required this.isTikTok});
   final int images;
+  final bool isTikTok;
 
   @override
   Widget build(BuildContext context) {
@@ -1168,7 +1172,9 @@ class _ScanStatus extends StatelessWidget {
           Text(
             images == 0
                 ? 'You’ll review the details before importing.'
-                : 'You can cancel and retry without choosing your images again.',
+                : isTikTok
+                    ? 'Each screenshot is read separately. Slow pages retry once. You can cancel without losing your selection.'
+                    : 'You can cancel and retry without choosing your images again.',
             textAlign: TextAlign.center,
             style: tt.bodyMedium,
           ),

@@ -76,7 +76,7 @@ Use **Upload** to select your screenshots, then scan. Check the extracted amount
 ### Scan a TikTok statement across multiple screenshots
 
 1. Open **Build → PayLater → TikTok → Scan / Import Bill** or **Scan Bill** in your TikTok hub.
-2. Start at the top of one statement. Scroll down for the next screenshot, keeping one complete row visible in both images. You can select up to four screenshots together or add them individually.
+2. Start at the top of one statement. Scroll down for the next screenshot, keeping one complete row visible in both images. You can select up to four screenshots together or add them individually. The scanner reads each page separately and retries a stalled page once. If it still times out, the images remain selected so you can replace that page and try again.
 3. Check the review. The scanner matches overlapping rows and excludes transactions marked **Refund**. Check similar purchases and any cut-off rows before importing.
 4. The current bill uses **Amount due**. If **Total statement** differs, review the difference. Selected products also add their remaining installments. Assign owners or clear the product checkboxes to track only the current bill.
 

@@ -274,8 +274,10 @@ class CloudflareApiClient {
       timeout,
       onTimeout: () {
         stopRequest();
-        throw const ApiException(
-          'Scanning timed out. Retry with one cropped screenshot or use Paste Bill Text.',
+        throw ApiException(
+          providerHint == 'tiktok'
+              ? 'The scan took too long. Your screenshots are still selected. Retry on a stronger connection or use Paste text.'
+              : 'Scanning timed out. Retry with one cropped screenshot or use Paste Bill Text.',
           statusCode: 504,
         );
       },

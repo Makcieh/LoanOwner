@@ -1,4 +1,4 @@
-import { readTikTokStatement, readTikTokText, StatementError, TIKTOK_PROMPT, TIKTOK_SCHEMA } from '../utils/tiktok_statement';
+import { readTikTokStatement, readTikTokText, StatementError, TIKTOK_PROMPT, TIKTOK_PAGE_SCHEMA } from '../utils/tiktok_statement';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/require_auth';
@@ -566,6 +566,70 @@ function normalizeGeminiPayload(
   };
 }
 
+type ScanImage = NonNullable<z.infer<typeof parseBillRequestSchema>['images']>[number];
+
+class PageScanError extends Error {
+  constructor(message: string, readonly status: 429 | 502 | 504) {
+    super(message);
+  }
+}
+
+// One bounded request per page. A slow response can be retried without sending
+// every other screenshot again. Never import an incomplete set on a timeout.
+async function scanTikTokPage(image: ScanImage, index: number, apiKey: string, cancelled: AbortSignal) {
+  const input = [
+    { type: 'text', text: TIKTOK_PROMPT },
+    { type: 'image', data: image.base64.replace(/^data:image\/[a-z]+;base64,/i, ''),
+      mime_type: image.mimeType, resolution: 'high' },
+  ];
+  // The combined wait stays below the 65s client timeout, including for four
+  // parallel screenshots. Keep the second attempt smaller to reserve upload time.
+  const attempts = [27_000, 21_000];
+  for (const [attempt, timeout] of attempts.entries()) {
+    cancelled.throwIfAborted();
+    const deadline = AbortSignal.timeout(timeout);
+    const started = Date.now();
+    let status = 0;
+    try {
+      const response = await fetch(GEMINI_INTERACTIONS_URL, {
+        method: 'POST',
+        signal: AbortSignal.any([cancelled, deadline]),
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify({
+          model: GEMINI_VISION_MODEL, store: false, input,
+          generation_config: { thinking_level: 'minimal' },
+          response_format: { type: 'text', mime_type: 'application/json', schema: TIKTOK_PAGE_SCHEMA },
+        }),
+      });
+      status = response.status;
+      if (!response.ok) {
+        await response.body?.cancel();
+        if (status === 429) throw new PageScanError('Scanner rate limit reached. Wait a moment or use Paste text.', 429);
+        if (status === 401 || status === 403) throw new PageScanError('Scanner access failed. Use Paste text for now.', 502);
+        if (status < 500 && status !== 408) {
+          throw new PageScanError(`Screenshot ${index + 1} could not be processed. Try a clearer crop or use Paste text.`, 502);
+        }
+        continue;
+      }
+      const text = extractTextFromInteractionResponse(await response.json());
+      if (text) {
+        const page = JSON.parse(text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim());
+        if (Array.isArray(page?.rows)) return page;
+      }
+    } catch (e) {
+      if (e instanceof PageScanError || cancelled.aborted) throw e;
+      if (deadline.aborted && attempt === attempts.length - 1) {
+        throw new PageScanError(`Screenshot ${index + 1} timed out after a retry. Crop that page or use Paste text. Your images are still selected.`, 504);
+      }
+    } finally {
+      // Do not log the input image, model output, amounts or credentials.
+      console.log(JSON.stringify({ message: 'TikTok scan', page: index + 1, attempt: attempt + 1, status,
+        timedOut: deadline.aborted, durationMs: Date.now() - started }));
+    }
+  }
+  throw new PageScanError(`Unable to read screenshot ${index + 1}. Retry with a clearer image or use Paste text.`, 502);
+}
+
 export const scannerRoutes = new Hono<AppEnv>();
 scannerRoutes.use('*', requireAuth);
 
@@ -621,9 +685,24 @@ scannerRoutes.post('/parse-bill', async (c) => {
     );
   }
 
+  if (providerHint === 'tiktok') {
+    if (!images?.length) return c.json({ error: 'Choose a statement screenshot.' }, 400);
+    const stop = new AbortController();
+    const signal = AbortSignal.any([stop.signal, c.req.raw.signal]);
+    try {
+      // The request schema caps this at four pages. Promise.all preserves upload order.
+      const pages = await Promise.all(images.map((img, i) => scanTikTokPage(img, i, apiKey, signal)));
+      const result = readTikTokStatement({ pages }, images.length);
+      return c.json({ source: 'gemini-vision', model: GEMINI_VISION_MODEL, visionConfigured: true, result });
+    } catch (error) {
+      stop.abort();
+      if (error instanceof StatementError) return c.json({ error: error.message }, 422);
+      if (error instanceof PageScanError) return c.json({ error: error.message }, error.status);
+      return c.json({ error: 'TikTok scan interrupted. Retry or use Paste text.' }, 502);
+    }
+  }
   const isGLoan = providerHint === 'gloan';
-  const isTikTok = providerHint === 'tiktok';
-  const prompt = isTikTok ? TIKTOK_PROMPT : isGLoan ? GLOAN_PROMPT : BILL_EXTRACTION_PROMPT;
+  const prompt = isGLoan ? GLOAN_PROMPT : BILL_EXTRACTION_PROMPT;
   const inputParts: Array<Record<string, unknown>> = [
     {
       type: 'text',
@@ -654,11 +733,11 @@ scannerRoutes.post('/parse-bill', async (c) => {
         model: GEMINI_VISION_MODEL,
         store: false,
         input: inputParts,
-        ...(isGLoan || isTikTok ? { generation_config: { thinking_level: 'minimal' } } : {}),
+        ...(isGLoan ? { generation_config: { thinking_level: 'minimal' } } : {}),
         response_format: {
           type: 'text',
           mime_type: 'application/json',
-          schema: isTikTok ? TIKTOK_SCHEMA : isGLoan ? GLOAN_SCAN_SCHEMA : BILL_SCAN_RESPONSE_SCHEMA,
+          schema: isGLoan ? GLOAN_SCAN_SCHEMA : BILL_SCAN_RESPONSE_SCHEMA,
         },
       }),
     });
@@ -700,9 +779,7 @@ scannerRoutes.post('/parse-bill', async (c) => {
   try {
     const cleanedJson = outputText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
     const extracted = JSON.parse(cleanedJson) as Record<string, unknown>;
-    const result = isTikTok
-      ? readTikTokStatement(extracted, images?.length ?? 0)
-      : normalizeGeminiPayload(extracted, providerHint);
+    const result = normalizeGeminiPayload(extracted, providerHint);
     if (isGLoan && result.loans.length === 0) {
       return c.json({
         error: 'Could not read a GLoan account. Include the due date, Total Amount Due, Amount Paid and Payment Schedule in the screenshot.',
@@ -715,7 +792,6 @@ scannerRoutes.post('/parse-bill', async (c) => {
       result,
     });
   } catch (e) {
-    if (e instanceof StatementError) return c.json({ error: e.message }, 422);
     return c.json(
       { error: 'Unable to structure the scanned screenshot. Try Paste Bill Text or retake the screenshot.' },
       502

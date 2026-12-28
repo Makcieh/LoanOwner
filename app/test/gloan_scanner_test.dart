@@ -121,10 +121,14 @@ void main() {
     final original = ImagePickerPlatform.instance;
     addTearDown(() => ImagePickerPlatform.instance = original);
     ImagePickerPlatform.instance = _Picker();
+    var attempt = 0;
     final client = MockClient((request) async {
       final payload = jsonDecode(request.body);
       expect(payload['providerHint'], 'tiktok');
       expect(payload['images'], hasLength(2));
+      if (attempt++ == 0) {
+        return http.Response(jsonEncode({'error': 'Screenshot 2 timed out after a retry.'}), 504);
+      }
       return http.Response(jsonEncode({
         'result': {
           'provider': 'tiktok',
@@ -169,6 +173,12 @@ void main() {
       await tap('Choose screenshots');
       expect(find.text('Screenshots (2/4)'), findsOneWidget);
       await tap('Scan 2 screenshots');
+      if (i == 0) {
+        expect(find.textContaining('Screenshot 2 timed out'), findsOneWidget);
+        expect(find.text('Screenshots (2/4)'), findsOneWidget);
+        expect(ctrl.payLaterHub('TikTok'), isNull);
+        await tap('Try again');
+      }
       expect(find.text('Notebook'), findsOneWidget);
       expect(find.textContaining('Refund (2)'), findsOneWidget);
       if (i == 1) expect(find.textContaining('Skipped 1 matching'), findsOneWidget);
