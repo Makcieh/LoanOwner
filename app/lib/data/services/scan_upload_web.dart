@@ -29,7 +29,9 @@ Future<http.Response> sendScan(
     result.completeError(http.RequestAbortedException(request.url));
   }).toJS;
   xhr.open(request.method, request.url.toString());
-  request.headers.forEach(xhr.setRequestHeader);
+  for (final header in request.headers.entries) {
+    xhr.setRequestHeader(header.key, header.value);
+  }
   request.abortTrigger?.then((_) {
     if (!result.isCompleted) xhr.abort();
   });
